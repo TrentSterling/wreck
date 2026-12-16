@@ -50,6 +50,16 @@ export function impactSound(ctx,destination,camera,rand){
    mode(173,72*bend,.084,.63,0)
    mode(611,119*bend,.052,.34,-.04)
    grit(291,.087,.9,.06,.26)
+  }else if(steel){
+   // Two close bending modes beat against one another as sheet relaxes.
+   // Staggered impulses mimic a crease popping through its yield point.
+   mode(241,197*bend,.22,.44,-.16)
+   mode(261,202*bend,.19,.46,.16)
+   for(let i=0;i<5;i++){
+    const at=480+i*i*116
+    mode(at,(588-i*67)*bend,.024,.37-i*.046,.08)
+    grit(at,.023,.41-i*.062,-.12,.6)
+   }
   }else if(timber){
    for(let i=0;i<6;i++)grit(70+i*i*41,.019,.89-i*.11,rand(-.41,.41),.17)
   }else if(glass){
@@ -98,10 +108,10 @@ export function impactSound(ctx,destination,camera,rand){
  // sound and immediate use can still request it synchronously.
  const idle=globalThis.requestIdleCallback?.bind(globalThis)
  if(idle){
-  const keys=Object.keys(presets)
+  const keys=Object.keys(presets).flatMap(k=>[[k,1],[k,0]])
   function warm(){
-   const key=keys.pop()
-   cache[key+0]??=render(key,0)
+   const [key,v]=keys.pop()
+   cache[key+v]??=render(key,v)
    if(keys.length)idle(warm)
   }
   idle(warm)
@@ -123,6 +133,14 @@ export function impactSound(ctx,destination,camera,rand){
   const source=ctx.createBufferSource(),gain=ctx.createGain(),pan=ctx.createStereoPanner?.()
   source.buffer=sample;source.playbackRate.value=rand(.9,1.14)*(front?1:1.06-.16*power)
   gain.gain.value=(front?.9:.46)*Math.min(1.1,.21+power*.79)/(1+range*.057)
+  // Cut the debris tail on taps while preserving the initial attack.
+  // A hammer tap on intact metal should still sustain the sheet resonance.
+  const when=ctx.currentTime+Math.max(0,range-3)*.0029
+  const strength=Math.min(1,power)
+  if(strength<.78){
+   const release=key==='metal'?.21:key==='glass'?.12:.064
+   gain.gain.setTargetAtTime(0,when+release,.026+strength*strength*.32)
+  }
   offset.normalize()
   forward.set(0,0,-1).applyQuaternion(camera.quaternion)
   const behind=Math.max(0,-offset.dot(forward))
@@ -140,7 +158,7 @@ export function impactSound(ctx,destination,camera,rand){
   }else gain.connect(destination)
   voices++
   source.onended=()=>{voices--;source.disconnect?.();lowpass?.disconnect();gain.disconnect?.();pan?.disconnect?.()}
-  source.start(ctx.currentTime+Math.max(0,range-3)*.0029)
+  source.start(when)
  }
  return strike
 }

@@ -4,6 +4,19 @@ import * as T from './three.module.js'
 // that shades rubble also occludes the air, including behind the camera.
 // Stop the walk at real geometry. Store an optical depth and the surface
 // distance with the lighting for discontinuity-aware reconstruction.
+// 4 KiB of periodic 3D noise. Interpolate on the GPU and advect in
+// world space so a player circling a plume sees the same lit folds.
+function turbulence(){
+ const size=16,data=new Uint8Array(size**3)
+ let seed=190943
+ for(let i=0;i<data.length;i++)data[i]=(seed=Math.imul(seed,1664525)+1013904223)>>>24
+ const field=new T.Data3DTexture(data,size,size,size)
+ field.format=T.RedFormat
+ field.wrapS=field.wrapT=field.wrapR=T.RepeatWrapping
+ field.minFilter=field.magFilter=T.LinearFilter
+ field.needsUpdate=true
+ return field
+}
 const fogShader=`
  varying vec2 vUv;
  uniform highp sampler2D zMap;
@@ -13,7 +26,9 @@ const fogShader=`
  uniform mat4 worldFromEye,lightFromWorld;
  uniform vec3 sunDir;
  uniform vec4 cloud[4],density;
- uniform bool highDetail;
+ uniform bool highDetail,hasPlume;
+ uniform highp sampler3D turbulenceMap;
+ uniform float wind;
  float jitter(){
    return fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
  }
@@ -35,21 +50,32 @@ const fogShader=`
    vec3 shadow=(lightFromWorld*vec4(q,1.)).xyz;
    vec3 ds=mat3(lightFromWorld)*offset;
    float light=0.,haze=0.;
+   vec3 drift=vec3(.25,.47,.0625)*wind;
    for(int i=0;i<24;i++){
      if(!highDetail&&i>=12)break;
      vec2 boundary=smoothstep(vec2(.0),vec2(.055),min(shadow.xy,1.-shadow.xy));
      float lit=mix(.63,texture(sunDepth,vec3(shadow.xy,shadow.z-.00016)),boundary.x*boundary.y);
      float dust=0.;
-     for(int j=0;j<4;j++){
+     if(hasPlume)for(int j=0;j<4;j++){
        if(density[j]<=0.)continue;
        vec3 dv=(q-cloud[j].xyz)*cloud[j].w;
        float fall=max(0.,1.-dot(dv,dv));
        dust+=density[j]*fall*fall;
      }
-     float thick=.0044*(1.-.66*smoothstep(2.,17.,q.y))+min(.20,dust*1.44);
+     if(highDetail&&dust>.0001){
+       vec3 st=(q-drift)*.09765625;
+       float curl=textureLod(turbulenceMap,st,0.).r;
+       float grit=textureLod(turbulenceMap,st.zxy*2.+.076*curl,0.).r;
+       dust*=.27+1.58*smoothstep(.13,.87,.71*curl+.29*grit);
+       lit*=1.-min(.32,dust*1.3);
+     }
+     float thick=.0044*(1.-.66*smoothstep(2.,17.,q.y))+min(.24,dust*1.52);
      float tau=thick*dl;
-     light+=tau*lit*max(.18,1.-haze*.75);
-     haze+=tau;
+     // Rational half-step approximation to 1-exp(-tau). Near dust
+     // attenuates the illumination of the more distant billows.
+     float veil=(1.-haze)*tau/(1.+.5*tau);
+     light+=veil*lit;
+     haze+=veil;
      q+=offset;shadow+=ds;
    }
    float angle=clamp(.5+.5*dot(ray,sunDir),0.,1.);
@@ -93,6 +119,7 @@ export function airPass(renderer,geometry,vertexShader,shared,light){
  const cloud=Array.from({length:4},()=>new T.Vector4()),density=new T.Vector4(0,0,0,0)
  const slots=Array.from({length:4},()=>({p:new T.Vector3(),life:0,age:0,strength:0}))
  const uniforms={...shared,sunDepth:{value:null},worldFromEye:{value:null},lightFromWorld:{value:null},
+   turbulenceMap:{value:turbulence()},wind:{value:0},hasPlume:{value:false},
    cloud:{value:cloud},density:{value:density},sunDir:{value:new T.Vector3()}}
  Object.assign(shared,{hasAir:{value:false},airMap:{value:target.texture},fogPixel:{value:new T.Vector2()}})
  const material=new T.ShaderMaterial({vertexShader,fragmentShader:fogShader,uniforms,depthWrite:false,
@@ -114,9 +141,12 @@ export function airPass(renderer,geometry,vertexShader,shared,light){
   slot.p.copy(point);slot.age=0;slot.strength=amount;slot.life=2.25+amount*3.35
  }
  function advance(dt){
+  uniforms.wind.value=(uniforms.wind.value+dt)%8192
+  uniforms.hasPlume.value=false
   for(let i=0;i<4;i++){
    const s=slots[i],t=s.age+=dt
    if(t>=s.life){density.setComponent(i,0);continue}
+   uniforms.hasPlume.value=true
    const radius=.46+s.strength*1.56+Math.sqrt(t)*1.31
    cloud[i].set(s.p.x+t*.28,s.p.y+Math.sqrt(t)*.71,s.p.z+t*.08,1/radius)
    density.setComponent(i,s.strength*.138*(1-t/s.life)**2)
@@ -136,5 +166,5 @@ export function airPass(renderer,geometry,vertexShader,shared,light){
   renderer.setRenderTarget(target)
   renderer.render(pass,ortho)
  }
- return {burst,advance,render,reset(){for(const s of slots)s.life=0;density.setScalar(0)},dispose(){material.dispose();target.dispose()}}
+ return {burst,advance,render,reset(){for(const s of slots)s.life=0;density.setScalar(0);uniforms.hasPlume.value=false;uniforms.wind.value=0},dispose(){uniforms.turbulenceMap.value.dispose();material.dispose();target.dispose()}}
 }

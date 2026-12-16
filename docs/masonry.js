@@ -259,6 +259,13 @@ export class Masonry{
   }else this.skipped+=total-quota-particleCount
   const data=new Float32Array(particleCount*13)
   const at=new Vector3(),velocity=new Vector3(),spin=new Vector3()
+  // Through a thin wall the centre of the plug moves across the wall.
+  // Peripheral bricks peel radially and fall. A small independent jitter
+  // avoids an implausible rigid disc without shooting bricks back through
+  // their neighbours. Falling assemblies retain their inherited motion.
+  const acrossX=p.w<p.d
+  const push=mode==='blast'&&!inherit&&Math.min(p.w,p.d)<.55
+    ?Math.sign(acrossX?p.x-focus.x:p.z-focus.z):0
   let chosen,j=0
   for(let i=0;i<quota+particleCount;i++){
    const u=units[i<quota?i:quota+Math.floor((i-quota)*(sampled-quota)/particleCount)]
@@ -267,7 +274,13 @@ export class Masonry{
    velocity.subVectors(at,focus)
    const distance=velocity.length(),hot=force>4
    const strength=Math.min(18,force*(.45+s.random()*.72)*Math.max(.17,1-distance/6))
-   velocity.x+=s.random()-.5;velocity.z+=s.random()-.5;velocity.y+=s.random()*.65
+   if(push){
+    const penetration=push*.6/(1+3*distance*distance)
+    if(acrossX)velocity.x+=penetration
+    else velocity.z+=penetration
+   }
+   const spray=push?.37:1
+   velocity.x+=(s.random()-.5)*spray;velocity.z+=(s.random()-.5)*spray;velocity.y+=s.random()*.65*spray
    velocity.normalize().multiplyScalar(strength)
    velocity.y+=hot?1+strength*.25:.48
    if(inherit)velocity.add(inherit.v)

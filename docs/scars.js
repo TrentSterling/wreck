@@ -1,5 +1,5 @@
-import {remainingFinish,finishUniforms} from './materials.js'
-import {stoneFinish} from './stone-skin.js'
+import {remainingFinish,finishUniforms} from './materials.js?v=60'
+import {stoneFinish} from './stone-skin.js?v=60'
 import * as T from './three.module.js'
 const noise=(x,y,z)=>{
  const v=Math.sin(x*131.27+y*318.15+z*291.78)*4817.07
@@ -8,12 +8,15 @@ const noise=(x,y,z)=>{
 import {deformGeometry} from './dent-mesh.js?v=55'
 // The scar follows the original material coordinates through every bend.
 // Two scales of noise expose aggregate and splintering along radial cracks.
+// Shared response code for both original meshes and batched debris.
+export const response=mat=>mat==='metal'?1:mat==='concrete'?-1:mat==='plaster'?-2:
+ mat==='wood'||mat==='paint'||mat==='siding'?2:0
 export const fragment=`
  varying vec3 vRest;
  uniform vec4 footprint[6];
  uniform vec3 impactAxis[6];
  uniform int scarCount;
- uniform float ductile;
+ uniform float ductile,grainAxis;
  float grit(vec3 p){
    p=fract(p*.1031);p+=dot(p,p.yzx+33.33);
    return fract((p.x+p.y)*p.z);
@@ -48,7 +51,18 @@ export const damage=`
   float power=length(axis);
   float fall=clamp(power*1.65,0.,1.);
   float edge=t+.29*(coarse-.5)+.24*(block-.5)+.15*(crumb-.5);
-  if(ductile>.5){
+  if(ductile>1.5){
+   // Fibre checks run along the original member, even after a split.
+   vec2 fibre=axis.x>.01?d.yz:axis.y>.01?d.xz:d.xy;
+   if(grainAxis>1.5||(grainAxis>.5&&axis.z>.01))fibre=fibre.yx;
+   float line=fibre.y+.075*(block-.5)+.039*(crumb-.5);
+   float split=1.-smoothstep(.006,.045,abs(line));
+   float reach=1.-smoothstep(.46,1.58,t+.19*(coarse-.5));
+   fissure=max(fissure,fall*split*reach);
+   float ellipse=length(vec2(.92*fibre.x,1.69*line))+.22*(crumb-.5);
+   chip=max(chip,fall*reach*(1.-smoothstep(.34,.5,ellipse)));
+   shade=min(shade,1.-fall*.44*(1.-smoothstep(.05,.74,t)));
+  }else if(ductile>.5){
    float worn=(1.-smoothstep(.15,.27,edge))*(.76+.24*dust);
    float tear=1.-smoothstep(.0,.044,abs(edge-.64));
    chip=max(chip,fall*max(worn,tear*smoothstep(.46,.72,crumb)));
@@ -86,8 +100,17 @@ export const damage=`
   }
  }
  vec3 raw=ductile>.5?vec3(.69,.72,.75)*(.46+.54*crumb):vec3(.38,.318,.264)*(.24+.86*crumb+.44*dust);
- if(ductile<-.5){
-  raw=aggregateFinish(chipPlane,chip)*(.42+.53*block+.34*dust);
+ if(ductile>1.5){
+  raw=vec3(.81,.53,.268)*(.39+.44*crumb+.22*dust);
+  chipHeight+=.0015*chip*(crumb-.4)-.0026*fissure;
+ }else if(ductile>.5){
+  burnish=max(burnish,.82*chip);
+  chipHeight+=chip*(dust-.45)*.0015;
+ }else if(ductile<-.5){
+  if(chip>0.){
+   if(ductile< -1.5)raw=coreFinish(vec3(.82,.76,.65),chipPlane,false);
+   else raw=aggregateFinish(chipPlane,chip)*(.42+.53*block+.34*dust);
+  }
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.53,.48,.406)*(.51+.82*crumb),powder*(.21+.13*dust));
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.54,.485,.398)*(.58+.52*dust),spall);
   chipHeight+=.002*(spall-chip)-.0013*fissure;
@@ -103,7 +126,7 @@ function surface(p,hits,mats){
  }
  mat.customProgramCacheKey=()=>'plastic-scar-gravel-'+p.mat
  mat.onBeforeCompile=s=>{
-  Object.assign(s.uniforms,{footprint:{value:fp},impactAxis:{value:axes},scarCount:{value:hits.length},ductile:{value:p.mat==='metal'?1:p.mat==='concrete'?-1:0}})
+  Object.assign(s.uniforms,{footprint:{value:fp},impactAxis:{value:axes},scarCount:{value:hits.length},ductile:{value:response(p.mat)},grainAxis:{value:[p.w,p.h,p.d].indexOf(Math.max(p.w,p.h,p.d))}})
   s.vertexShader='attribute vec3 rest; varying vec3 vRest;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vRest=rest;')
   s.fragmentShader=fragment+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+damage)
   stoneFinish(s)

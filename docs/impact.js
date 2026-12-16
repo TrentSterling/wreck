@@ -1,6 +1,7 @@
+import {bore} from './kernel.js?v=60'
 import R from './rapier.mjs'
 import {deformGeometry} from './dent-mesh.js?v=55'
-import {convexSource,splitConvex,convexSolid} from './fracture.js'
+import {convexSource,splitConvex,convexSolid} from './fracture.js?v=60'
 import {Vector3,Quaternion} from './three.core.js'
 const vec=p=>new Vector3().copy(p)
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
@@ -29,11 +30,11 @@ function plug(p,hit,loss,seed){
  const dims=[p.w,p.h,p.d],r=hit[4],size=dims.map((v,a)=>Math.min(v,r*(a===k?.36:1.04)))
  let cell=convexSource({w:size[0],h:size[1],d:size[2]})
  const plane=(a,b,c)=>new Vector3().setComponent(i,a/size[i]).setComponent(j,b/size[j]).setComponent(k,c/size[k])
- const angle=rand()*Math.PI
+ const profile=bore(seed,.38,8),angle=rand()*Math.PI
  for(let m=0;m<8;m++){
   const t=angle+m*Math.PI*.25
   const n=plane(Math.cos(t),Math.sin(t),-sign*(.13+.11*rand()))
-  cell=splitConvex(cell,n,.34+.07*rand())[0]
+  cell=splitConvex(cell,n,profile[m])[0]
  }
  let cells=[cell]
  for(let m=0;m<3;m++){
@@ -241,7 +242,7 @@ export class Impact{
   s.emit('fray',pt,s.n[id],Math.min(1,energy))
   return true
  }
- strike(p,pt,dir,g,kick){
+ strike(p,pt,dir,g,kick,pier=false){
   const s=this.s,i=p.id,a=s.graph
   if(p.shape==='switch'){this.dropBall();return true}
   if(p.shape==='ball'){
@@ -280,7 +281,7 @@ export class Impact{
    if(wear>=1.8)return false
    this.stamp(p,pt,g);g.rb.setLinvel(vec(dir).multiplyScalar(4),true)
   }else{
-   const loss=p.mat==='concrete'?52:plate?29:37
+   const loss=pier?Math.min(a.hp[i]*.32,a.capacity[i]*.175):p.mat==='concrete'?52:plate?29:37
    if(a.hp[i]<=loss){
     s.breakStatic(i,p.mat==='concrete'&&p.role==='frame'?{...kick,drive:dir}:kick,true)
     s.settle(p.lot,kick);return true

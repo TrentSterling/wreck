@@ -1,12 +1,13 @@
 {
   "name": "wreck",
-  "version": "5.6.0",
+  "version": "6.0.0",
   "description": "WRECK ESTATE, a first-person structural destruction sandbox for desktop browsers.",
   "scripts": {
     "climb": "node tests/roof-climb.mjs --matrix",
-    "test": "node tests/traversal.mjs && node tests/roof-climb.mjs && node tests/planes.mjs && node tests/fracture.mjs && node tests/holes.mjs && node tests/controls.mjs && node tests/smoke.mjs && node --expose-gc tests/acceptance.mjs && node tests/city.mjs && node tests/collapse.mjs && node tests/scenery.mjs && node tests/fleet.mjs && node tests/rig.mjs && node tests/twister.mjs && node tests/hazards.mjs && node tests/sandbox.mjs && node tests/masonry.mjs && node tests/glazing.mjs && node tests/brick-view.mjs && node tests/brick-rain.mjs && node tests/pane.mjs && node tests/foundry.mjs && node tests/drop.mjs && node tests/material-response.mjs && node tests/surface-view.mjs && node tests/quality.mjs && node tests/loose-pick.mjs && node tests/brick-skin.mjs && node tests/breach.mjs && node tests/rod-segments.mjs && node tests/scar-pieces.mjs && node tests/floor-art.mjs && node tests/planks.mjs && node tests/perforate.mjs && node tests/volume.mjs && node tests/drift.mjs && node tests/spall-volume.mjs && node tests/brick-volume.mjs && node tests/continuity.mjs && node tests/sledge.mjs && node tests/shear.mjs && node tests/ceramics.mjs && node tests/stone-skin.mjs && node tests/quay.mjs && node tests/render54.mjs && node tests/loading54.mjs && node tests/performance55.mjs",
+    "test": "node tests/traversal.mjs && node tests/roof-climb.mjs && node tests/planes.mjs && node tests/fracture.mjs && node tests/holes.mjs && node tests/controls.mjs && node tests/smoke.mjs && node --expose-gc tests/acceptance.mjs && node tests/city.mjs && node tests/collapse.mjs && node tests/scenery.mjs && node tests/fleet.mjs && node tests/rig.mjs && node tests/twister.mjs && node tests/hazards.mjs && node tests/sandbox.mjs && node tests/masonry.mjs && node tests/glazing.mjs && node tests/brick-view.mjs && node tests/brick-rain.mjs && node tests/pane.mjs && node tests/foundry.mjs && node tests/drop.mjs && node tests/material-response.mjs && node tests/surface-view.mjs && node tests/quality.mjs && node tests/loose-pick.mjs && node tests/brick-skin.mjs && node tests/breach.mjs && node tests/rod-segments.mjs && node tests/scar-pieces.mjs && node tests/floor-art.mjs && node tests/planks.mjs && node tests/perforate.mjs && node tests/volume.mjs && node tests/drift.mjs && node tests/spall-volume.mjs && node tests/brick-volume.mjs && node tests/continuity.mjs && node tests/sledge.mjs && node tests/shear.mjs && node tests/ceramics.mjs && node tests/stone-skin.mjs && node tests/quay.mjs && node tests/render54.mjs && node tests/loading54.mjs && node tests/performance55.mjs && node tests/kernel.mjs && node tests/excavation.mjs && node tests/fracture-finish.mjs && node tests/lab.mjs && node tests/material-fans.mjs",
     "bench": "node tests/bench54.mjs",
-    "gauntlet": "node tests/gauntlet.mjs"
+    "gauntlet": "node tests/gauntlet.mjs",
+    "capture": "node tools/capture.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",

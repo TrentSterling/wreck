@@ -40,21 +40,40 @@ export function gravelAtlas(){
 }
 const stoneShader=`
  uniform sampler2D gravelMap;
- float chipHeight=0.;
+ float chipHeight=0.,burnish=0.;
+ // New faces expose the substrate. Centimetre pores in fired clay have a
+ // red body with pale inclusions, gypsum has much finer chalky pinholes.
+ vec3 coreFinish(vec3 tint,vec2 st,bool clay){
+   vec4 gritCell=texture2D(gravelMap,st*(clay?5.8:12.4));
+   float pores=(1.-smoothstep(.04,.29,gritCell.r))*smoothstep(.48,.74,gritCell.b);
+   float lime=smoothstep(.78,1.,gritCell.b)*smoothstep(.21,.8,gritCell.a);
+   chipHeight+=(gritCell.g-.45-pores*.63)*(clay?.0036:.0017);
+   vec3 dustColor=mix(tint,vec3(.85,.78,.66),lime*(clay?.68:.2));
+   return dustColor*(.58+.84*gritCell.r-.39*pores);
+ }
  vec3 aggregateFinish(vec2 pt,float weight){
    vec4 rock=texture2D(gravelMap,pt*2.45);
    vec4 sand=texture2D(gravelMap,mat2(5.9,4.6,-4.6,5.9)*pt);
-   float cavity=smoothstep(.018,.14,rock.a+.055*(sand.r-.5));
+   float cavity=smoothstep(.018,.14,rock.a+.095*(sand.r-.5));
    vec3 grain=mix(vec3(.73,.79,.89),vec3(1.13,1.025,.88),rock.b);
    float albedo=(.14+.86*rock.r)*(.26+.74*sand.r)*(.44+.56*cavity);
    chipHeight+=weight*(.008*(rock.g-.5)+.0025*(sand.g-.5));
-   return grain*albedo;
+   // Small specular facets, darker seams and a thin dust line where
+   // individual stones part from the binder.
+   float facet=smoothstep(.48,.86,rock.g)*cavity;
+   burnish=max(burnish,.19*facet*weight);
+   float paste=(1.-abs(2.*cavity-1.))*sand.r;
+   return grain*(albedo+.111*paste+.068*facet);
  }`
 // Convert the metric height to a view-space normal. Derivatives are taken
 // outside the material branch, including on oblique moving fracture faces.
 export function stoneFinish(s){
  s.uniforms.gravelMap={value:gravelAtlas()}
- s.fragmentShader=stoneShader+'\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',`
+ s.fragmentShader=stoneShader+'\n'+s.fragmentShader.replace('#include <lights_phong_fragment>',`
+   #include <lights_phong_fragment>
+   material.specularColor+=burnish*vec3(.38,.402,.43);
+   material.specularShininess+=burnish*55.;
+ `).replace('#include <normal_fragment_maps>',`
    #include <normal_fragment_maps>
    vec2 chipSlope=vec2(dFdx(chipHeight),dFdy(chipHeight));
    vec3 chipDx=dFdx(-vViewPosition),chipDy=dFdy(-vViewPosition);

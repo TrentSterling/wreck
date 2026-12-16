@@ -1,5 +1,5 @@
 import {Euler,Quaternion,Vector3} from './three.core.js'
-import {isPanel} from './simulation.js?v=56'
+import {isPanel} from './simulation.js?v=60'
 import R from './rapier.mjs'
 
 const point=p=>new Vector3(p.x,p.y,p.z)

@@ -40,7 +40,14 @@ at(2.15,6.84,(sim,eye)=>{
  assert.equal(sim.n[id].mat,'concrete')
  for(let i=1;i<=3;i++)scar(sim,eye,id,i)
  sim.fire(0,eye,forward)
- assert(sim.graph.gone[id] && sim.removed.has(id))
+ assert(!sim.graph.gone[id] && sim.removed.has(id))
+ assert(sim.rims.get(id)?.size>4)
+ for(let attempt=0;attempt<3&&!sim.graph.gone[id];attempt++){
+  step(sim,20)
+  assert(!sim.cast(eye,forward,3.35,false,true),'strike must clear the entire concrete section at its center')
+  sim.fire(0,eye,forward)
+ }
+ assert(sim.graph.gone[id]&&!sim.rims.has(id))
  assert(sim.fractures>0 && sim.bodies.size>0)
  assert(sim.n.slice(sim.base).some(p=>p.parent===id && p.faces))
 })

@@ -73,7 +73,13 @@ export function crackEdges(faces){
  for(let side=0;side<2;side++){
   const xyz=faces[side].xyz,n=xyz.length/3,mid=[0,0,0]
   for(let i=0;i<xyz.length;i++)mid[i%3]+=xyz[i]/n
-  const inner=xyz.map((v,i)=>v*.982+mid[i%3]*.018)
+  // Cap the bevel in metres. A fixed percentage turned long tower pane
+  // cracks into broad strips of white paint. Scaling the whole polygon
+  // about one point also keeps every strip coplanar and gap free.
+  let extent=0
+  for(let i=0;i<xyz.length;i++)extent=Math.max(extent,Math.abs(xyz[i]-mid[i%3]))
+  const inset=Math.min(.049,.0042/Math.max(.0001,extent))
+  const inner=xyz.map((v,i)=>v+(mid[i%3]-v)*inset)
   result.push({xyz:inner,cut:false})
   for(let i=0;i<n;i++){
    const a=i*3,b=((i+1)%n)*3

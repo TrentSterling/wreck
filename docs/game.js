@@ -3,22 +3,22 @@ import {FleetView} from './fleet-view.js'
 import {HazardsView} from './hazards-view.js?v=55'
 import {TwisterView} from './twister-view.js'
 import {RigView} from './rig-view.js'
-import {playback} from './playback.js'
+import {playback} from './playback.js?v=60'
 import {palette,tools,names,hints,glyph} from './sandbox.js'
 import {unpackFaces} from './transfer.js?v=55'
-import {scanner} from './scan.js?v=56'
+import {scanner} from './scan.js?v=60'
 import * as T from './three.module.js'
-import {breathe,drain,meter,frameHistory} from './performance.js?v=56'
-import {citySteps} from './city.js?v=56'
-import {districts,kindNames} from './layout.js'
-import {cityMap} from './map.js'
-import {buildStreetSteps} from './street.js?v=55'
-import {buildRendererAsync} from './render.js?v=55'
-import {makeFinish,adaptiveQuality} from './finish.js?v=55'
+import {breathe,drain,meter,frameHistory} from './performance.js?v=60'
+import {citySteps} from './city.js?v=60'
+import {districts,kindNames} from './layout.js?v=60'
+import {cityMap} from './map.js?v=60'
+import {buildStreetSteps} from './street.js?v=60'
+import {buildRendererAsync} from './render.js?v=60'
+import {makeFinish,adaptiveQuality} from './finish.js?v=60'
 import {makeHands,HAMMER_CYCLE,HAMMER_CONTACT} from './hands.js'
-import {makeFX} from './effects.js'
+import {makeFX} from './effects.js?v=60'
 const $=id=>document.getElementById(id),V=(...a)=>new T.Vector3(...a),clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
-const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=56',import.meta.url),{type:'module'})
+const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=60',import.meta.url),{type:'module'})
 let initial,workerStats=[],startupMs=0
 worker.onmessage=({data})=>{if(data.error)fail(data.error);else initial=data}
 worker.onerror=e=>fail(e.message||'Simulation failed to load')
@@ -117,7 +117,7 @@ const replay=playback(tape,camera,renderer,()=>{
  for(const d of replayQueue)receive(d)
  replayQueue=[];dirty=true;last=performance.now()
  if(resumeReplay)start()
-})
+},sun)
 function record(force=false){
  if(extras)tape.sample(recordTime,extras,[...camera.position.toArray(),camera.rotation.y,camera.rotation.x],force)
 }
@@ -230,7 +230,7 @@ function locate(){
   }
  }
  const level=height>=6.95?'Upper deck':height>=3.78?'Gallery':'Quayside'
- $('address').textContent=quayHere?'North Quay  /  '+level+'  ·  '+height.toFixed(1)+' m':nearest.address+'  /  '+kindNames[nearest.kind]
+ $('address').textContent=quayHere?'North Quay  /  '+level+'  ·  '+height.toFixed(1)+' m':nearest.address+'  /  '+(nearest.lab?'Materials Lab':kindNames[nearest.kind])
 }
 function travel(s,spot){
  $('cityMap').close()
@@ -244,11 +244,16 @@ function travel(s,spot){
  target.set(x,1.775,z);eye.copy(target);aim();held=null;impactAge=1;bump=recoil=0
  send({travel:[x,z],look:dir.toArray()});dirty=true
  locate();start()
+ if(s.lab)info('Hammer the same spot to breach · G for test bays · R to rebuild',4000)
 }
+const lab=districts.find(s=>s.lab)
+const labEntry=[0,10.35,.08,0,0]
 const workshop=districts.find(site=>site.kind==='foundry')
 const quay=districts.find(site=>site.kind==='pier')
 const brickRanch=districts.find(site=>site.address==='527 Pine St')
 for(const [name,destination,site=workshop] of [
+ ['Materials Lab',labEntry,lab],['Concrete',[-2.55,6.8,0,0,0],lab],['Layered wall',[2.55,6.8,0,0,0],lab],
+ ['Collapse bay',[-1.65,-2.28,0,0,0],lab],['Brick bench',[-3.7,1.94,0,0,Math.PI/2],lab],['Steel bench',[3.7,1.94,0,0,-Math.PI/2],lab],
  ['Roof climb',[0,-11.77,.12,0,Math.PI],quay],['Tile column',[1.12,3.96,.012,0,.405],quay],['Mural',[0,-1.18,-.011],quay],
  ['Glass canopy',[4.47,-5.03,1.29,0,1.52],quay],['Kiosk',[-5.1,-.48,-.012],quay],
  ['Waterfront',[0,-15.8,-.036],quay],['Foundry 5',[4,18.5,.253,0,.433]],['Steel shutter',[-4.2,6.87,0]],['Concrete pier',[2.15,6.87,0]],['Glass',[4.2,6.87,.025]],
@@ -285,7 +290,7 @@ function receive(d){
   if(!startupMs)startupMs=Math.round(performance.now())
   ready=true;$('start').disabled=false;$('cta').textContent=coarse?'Tap to play':'Click to play'
   $('boot').style.display='none'
-  $('launch').disabled=false
+  $('launchLab').disabled=$('launch').disabled=false
   $('launch').firstElementChild.textContent=hasPlayed?'Resume':'Play'
   aim();send({pause:!playing,slow,scan:xray,look:dir.toArray()});dirty=true
  }
@@ -336,7 +341,12 @@ function reset(){
  keys={};heldClick=false;setVehicle(null);setFly(false);fx.reset();finish.air.reset()
  for(const view of Object.values(views))view.reset()
  if(tool===3)setFly(true)
- climbLevel=0;recordTime=0;extras=null;houses.reset();position();locate();initWorker()
+ climbLevel=0;recordTime=0;extras=null;houses.reset()
+ const atLab=nearest.lab
+ spawn.splice(0,3,...(atLab?[lab.x,.94,lab.z+labEntry[1]]:[-60,.94,-147.77]))
+ position()
+ if(atLab){yaw=0;pitch=labEntry[2]}
+ locate();initWorker()
  renderer.shadowMap.needsUpdate=true;dirty=true;info('City rebuilt')
 }
 function showTools(){
@@ -393,6 +403,7 @@ $('home').onclick=()=>{
  document.body.classList.add('titleOpen')
  $('launch').focus()
 }
+$('launchLab').onclick=()=>travel(lab,labEntry)
 $('launch').onclick=start
 $('guide').onclick=help
 $('about').onclick=()=>$('credits').showModal()
@@ -511,7 +522,7 @@ function loop(t){
  if(tape.active){
   const [data,delta]=replay.draw(dt,Math.max(0,raw*.001))
   updateViews(data,delta)
-  houses.draw(0,camera,quality(),0);renderer.info.reset();finish.render(scene,camera,quality(),xray);return
+  houses.draw(0,camera,quality(),0);renderer.info.reset();replay.render(()=>finish.render(scene,camera,quality(),xray));return
  }
  projectiles.visible=true
  if(!playing&&!dirty&&!houses.pendingDents&&!houses.pendingChips)return
@@ -583,7 +594,7 @@ function loop(t){
   const [lost,broken,bodies,active,physics,hz,mode]=stats
   if(frames.length)frameRate=Math.round(frames.length*1000/frames.reduce((a,b)=>a+b,0))
   const p95=frames.sort((a,b)=>a-b)[Math.floor(.95*frames.length)]||0
-  if(profile)$('debug').textContent=[timing.line,'X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Triangles   '+renderer.info.render.triangles,'Shift+P     Save timings','Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
+  if(profile)$('debug').textContent=[timing.line,'Bore        '+(workerStats[5]?.backend||'…')+' × '+(workerStats[5]?.calls||0)+' / '+(workerStats[5]?.cacheHits||0)+' cached','X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Triangles   '+renderer.info.render.triangles,'Shift+P     Save timings','Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
   if(playing&&graphics.value==='auto'&&adaptive.observe(frames))pendingScale=true
   frames=[];lastStat=t
  }

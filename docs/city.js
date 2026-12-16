@@ -1,8 +1,9 @@
+import {lab} from './lab.js?v=60'
 import {pier} from './pier.js?v=56'
 import {foundry} from './foundry.js'
 import {gantry} from './gantry.js'
 import {streetPlan,structural,utilities} from './blueprint.js'
-import {districts} from './layout.js'
+import {districts} from './layout.js?v=60'
 import {buildCottage} from './cottages.js'
 import {buildUrban} from './urban.js'
 
@@ -36,7 +37,12 @@ export function* citySteps(){
    for(const i of posts)nodes[i].tier=level
   })
   else if(kind==='gantry')gantry(add,link)
+  else if(site.lab)lab(add,link)
   else build(kind,seed,add,link)
+  if(kind==='pier')for(let i=start;i<nodes.length;i++){
+   const p=nodes[i]
+   if(p.role==='frame'&&p.h>2&&p.w===.56)p.galleryPost=true
+  }
   utilities(nodes,add,link)
   lots.push([start,nodes.length])
  }

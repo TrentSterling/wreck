@@ -1,5 +1,6 @@
+import {bore} from './kernel.js?v=60'
 import {Vector3} from './three.core.js'
-import {convexSource,splitConvex,convexSolid} from './fracture.js'
+import {convexSource,splitConvex,convexSolid} from './fracture.js?v=60'
 
 const dims=p=>p.originalSize||[p.w,p.h,p.d]
 export function breachRadius(p,mode='hammer'){
@@ -13,9 +14,9 @@ export function breachRadius(p,mode='hammer'){
 // taper and RNG sequence are in the original member's axes even on recuts.
 // Only the local plug and its chipped lip are ejecta. Outside the cut we
 // retain both the original skin and old fracture faces on the solid pieces.
-export function perforate(p,hit,mode='hammer',seed=187,radius=breachRadius(p,mode),extent=radius){
+export function perforate(p,hit,mode='hammer',seed=187,radius=breachRadius(p,mode),extent=radius,axis){
  if(!(radius>0&&Number.isFinite(radius)))return []
- const size=dims(p),k=size.indexOf(Math.min(...size)),u=(k+1)%3,v=(k+2)%3
+ const size=dims(p),k=axis??size.indexOf(Math.min(...size)),u=(k+1)%3,v=(k+2)%3
  const local=[p.w,p.h,p.d],D=size[k],R=radius
  const x=hit.getComponent(u),y=hit.getComponent(v),z=-(p.uvOffset?.[k]||0)
  if(Math.abs(x)>local[u]*.5+R*1.4||Math.abs(y)>local[v]*.5+R*1.4)return []
@@ -42,11 +43,11 @@ export function perforate(p,hit,mode='hammer',seed=187,radius=breachRadius(p,mod
   emit(outside,1);block=inside
  }
  const mineral=p.mat==='concrete'||p.mat==='plaster',bevel=mineral||p.mat==='roof'
- const steps=metal?(extent>.34?16:12):mineral&&extent>.34?12:8,quarter=steps/4
- const corners=[],phase=rand()*Math.PI*2
+ const steps=metal?(extent>.34?16:12):mineral?(axis!=null?16:extent>.34?12:8):8,quarter=steps/4
+ const corners=[],profile=mineral?bore(seed,R,steps):null,phase=rand()*Math.PI*2
  for(let i=0;i<steps;i++){
-  const a=phase+(i+(rand()-.5)*.32)*2*Math.PI/steps
-  const r=R*(metal?(.776+rand()*.217+(i%2?.184:-.081)):mineral&&extent>.34?(.818+rand()*.216+(i%2?.112:-.106)):(.815+rand()*.265+(i%2?.046:-.064)))
+  const a=phase+(i+(profile?0:(rand()-.5)*.32))*2*Math.PI/steps
+  const r=profile?profile[i]:R*(metal?(.776+rand()*.217+(i%2?.184:-.081)):(.815+rand()*.265+(i%2?.046:-.064)))
   corners.push([r*Math.cos(a),r*Math.sin(a)])
  }
  // Opposite quarter boundaries must be collinear for a pair of half-space

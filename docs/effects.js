@@ -1,4 +1,4 @@
-import {impactSound} from './impact-sound.js'
+import {impactSound} from './impact-sound.js?v=60'
 import * as T from './three.module.js';
 
 // Visual randomness must not consume any part of the simulation's replay stream.
@@ -491,12 +491,18 @@ function chipPool(scene,tex,light){
         float fall=(v.y+speed)/12.;
         bool filament=kind>4.5&&kind<5.5;
         bool glowing=kind>3.5&&kind<4.5;
-        float arc=speed*(filament?.012:.028+.024*seed);
+        bool glass=kind>5.5;
+        bool metal=kind>2.5&&kind<3.5;
+        // Contact duration = 2 * impact speed * restitution / gravity.
+        // Dust flakes stop almost dead. Metal swarf skips and glass skates.
+        float bounce=filament?.012:glass?.022:metal?.061:kind<.5?.019:.029;
+        float arc=speed*(bounce+.019*seed);
         float rebound=clamp(age-fall,0.,arc),b2=clamp(age-fall-arc,0.,arc*.27);
         float a=min(age,fall);
         float contact=max(0.,age-fall);
         float skid=1.-exp(-5.*max(0.,contact-arc*1.27));
-        float travel=a+(.24+.21*seed)*rebound+.16*b2+.022*skid;
+        float grip=glass?.69:metal?.43:.24;
+        float travel=a+(grip+.19*seed)*rebound+grip*.58*b2+(glass?.107:.022)*skid;
         if(filament)travel/=(1.+.9*travel);
         vec3 p=vec3(birth.x,floorY,birth.z);
         p.xz+=v.xz*travel/(1.+.24*travel);
@@ -514,6 +520,11 @@ function chipPool(scene,tex,light){
         q.z+=q.x*fract(seed*11.9)*.29;
         q.x+=q.z*(seed-.5)*.76;
         q.z+=q.y*(fract(seed*13.1)-.5)*.53;
+        // Fold torn sheet along its crease and taper the ends of splinters.
+        // Reuse the same eight vertices for every material.
+        if(metal)q.y+=abs(q.x)*(.53+seed*.91)-.21;
+        if(filament||kind<.5)q.yz*=.93-.94*q.x;
+        if(glass)q.z*=.87-1.14*q.x;
         coords=q+vec3(seed);
         vec3 d=q*extent.xyz*shrink;
         tone=dye.rgb;
@@ -662,6 +673,14 @@ export function makeFX(scene,camera) {
     tangent.cross(normal).normalize()
     across.crossVectors(normal,tangent)
   }
+  function grainAngle(item,angle){
+    if(!item?.current?.isMatrix4||!item.p)return angle
+    const {w,h,d,originalSize}=item.p
+    const x=originalSize?.[0]??w,y=originalSize?.[1]??h,z=originalSize?.[2]??d
+    local.set(0,0,0).setComponent(x>=y&&x>=z?0:y>z?1:2,1).transformDirection(item.current)
+    if(Math.abs(local.dot(normal))>.96)return angle
+    return Math.atan2(local.dot(across),local.dot(tangent))
+  }
   function fromBurst(pos){
     if(burstTime<=0)return false
     const d=pos.distanceToSquared(burstOrigin)
@@ -752,7 +771,12 @@ export function makeFX(scene,camera) {
     // Several local jets have a clearer source than uniform spherical spray.
     for(let i=0;i<count;i++){
       const sector=i%3-1
-      const a=heading+sector*2.094+rand(-.55,.55)
+      // Opposing jets along the grain, radial sprays off a pane, and
+      // glancing streaks from the edge of a metal tear.
+      const a=front&&timber?heading+(i%2)*Math.PI+rand(-.31,.31)
+        :front&&glass?heading+2.39996*i+rand(-.08,.08)
+        :front&&spark?heading+(i%2)*Math.PI+rand(-.44,.44)
+        :heading+sector*2.094+rand(-.55,.55)
       const v=force*rand(.2,1)
       const fiber=timber&&i%4===1,fine=fiber||rand()<.47,heavy=!fine&&i%5===0
       const size=(fine?rand(.009,.036):heavy?rand(.058,.12):rand(.033,.074))*(.48+power*.59)
@@ -768,8 +792,12 @@ export function makeFX(scene,camera) {
       if(hard&&i%5===2)tint.set(mat==='brick'?0xa45838:0x696562)
       tint.multiplyScalar(rand(.59,1.25))
       const life=spark?rand(.18,.58):fine?rand(1.7,4.3):rand(5.7,10.1)
-      const kick=heavy?.57:fine?1.16:1
-      if(front)spray(a,pressureJet?rand(.2,1.15):rand(.48,2.13))
+      const kick=(heavy?.57:fine?1.16:1)*(hard&&!fine?.76:1)
+      if(front){
+        spray(a,pressureJet?rand(.2,1.15):fiber||spark?rand(1.8,4.3):glass?rand(.95,3.1):rand(.48,2.13))
+        // A few slivers cross the back of a shattered pane.
+        if(glass&&i%3===0)jet.addScaledVector(normal,-2*jet.dot(normal))
+      }
       else jet.set(Math.cos(a),0,Math.sin(a))
       const y=front?jet.y*v*kick+.47:rand(-.29,.76)*force*kick+.72
       chips.add(pos.x+jet.x*.071,pos.y+(front?jet.y*.071:rand(-.06,.11)),pos.z+jet.z*.071,
@@ -792,12 +820,17 @@ export function makeFX(scene,camera) {
       audio.impact(p,m,power,false)
     }
   }
-  function fray(p,m,c,power=.5){
+  function fray(p,m,c,power=.5,item){
     if(releaseBudget<=0||camera.position.distanceToSquared(p)>83*83)return
     releaseBudget--
     const wood=m==='wood'||m==='siding'||m==='paint'
     audio.breakup(p,m,power)
-    scatter(p,m,c,power,Math.ceil((wood?23:17)+power*21),3.4+power*6.3,.095)
+    let heading=null
+    if(burstTime<=0&&item?.current?.isMatrix4&&(wood||m==='glass')){
+      orient(p,item)
+      heading=wood?grainAngle(item,0):rand(-3.14,3.14)
+    }
+    scatter(p,m,c,power,Math.ceil((wood?23:17)+power*21),3.4+power*6.3,.095,heading)
     if(m==='glass'||m==='metal')glint(p,power,m==='metal')
     else pressure(p,m,power,1.46,3)
   }
@@ -806,7 +839,8 @@ export function makeFX(scene,camera) {
     hitBudget--
     audio.impact(p,m,power,true)
     if(!fromBurst(p))orient(p,item)
-    const heading=rand(-3.14,3.14)
+    let heading=rand(-3.14,3.14)
+    if(m==='wood'||m==='siding'||m==='paint')heading=grainAngle(item,heading)
     scatter(p,m,c,power,Math.ceil(19+31*power),2+5*power,.043,heading)
     if(m==='glass'||m==='metal')glint(p,power,m==='metal',heading)
     else contactDust(p,m,power,heading)

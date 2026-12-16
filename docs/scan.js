@@ -1,5 +1,5 @@
 import * as T from './three.module.js'
-import {districts} from './layout.js'
+import {districts} from './layout.js?v=60'
 
 function memberName(p){
  if(p.faces)return 'Fragment'

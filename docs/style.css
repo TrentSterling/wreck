@@ -138,7 +138,7 @@ dialog{padding:25px 27px;width:min(445px,94vw);color:white;border:1px solid #fff
 .titleOpen #titleScreen{
  display:flex;position:fixed;inset:0;z-index:5;align-items:center;
  background:linear-gradient(90deg,#08121cf7,#0a1523b8 28%,transparent 69%),
- linear-gradient(0deg,#07121ec9,transparent 26%),url(./cover.jpg) center 48%/cover;
+ linear-gradient(0deg,#07121ec9,transparent 26%),url(./loading.jpg) center 48%/cover;
  --indent:clamp(25px,7vw,150px)
 }
 .titleInner{margin-left:var(--indent)}
@@ -161,7 +161,7 @@ dialog{padding:25px 27px;width:min(445px,94vw);color:white;border:1px solid #fff
 #credits a:hover{text-decoration:underline}
 #boot{padding:24px;text-align:center}
 @media(max-aspect-ratio:4/5){
- .titleOpen #titleScreen{background:linear-gradient(0deg,#08121c 5%,#08121c9c 52%,transparent 92%),url(./cover.jpg) 61% center/cover;align-items:flex-end;padding-bottom:16vh}
+ .titleOpen #titleScreen{background:linear-gradient(0deg,#08121c 5%,#08121c9c 52%,transparent 92%),url(./loading.jpg) 61% center/cover;align-items:flex-end;padding-bottom:16vh}
 }
 @media(max-height:530px){
  #wordmark{font-size:min(17vh,16vw);margin:.1em 0 .18em}
@@ -173,3 +173,13 @@ dialog{padding:25px 27px;width:min(445px,94vw);color:white;border:1px solid #fff
 @media(max-width:560px){#menu{gap:3px}#menu #home{width:30px}}
 #debug{max-height:calc(100dvh - 115px);overflow:auto;pointer-events:auto;touch-action:pan-y;font-size:clamp(10px,1.6vh,13px);line-height:1.36}
 #launch:disabled{font-size:clamp(14px,2.1vh,19px);letter-spacing:.035em}
+
+#launchLab{grid-column:span 2;justify-content:space-between;padding:0 22px;border:1px solid #fffc}
+#launchLab span{color:var(--gold);font-size:.78em;letter-spacing:.14em}
+#launchLab:disabled{opacity:.5}
+.filmbar .photo{margin-bottom:12px;flex-wrap:wrap;gap:8px}
+.photo label{display:flex;align-items:center;gap:6px;margin:0}
+.photo input{width:clamp(50px,13vw,138px);accent-color:var(--gold)}
+.photo select{border:0;border-radius:4px;padding:6px;background:#263340;color:white}
+#photo{color:#131920;background:var(--gold)}
+@media(max-height:520px){#wordmark{font-size:14vh}.titleFoot{bottom:2%}.titleActions button,#launch{height:9vh}}

@@ -1,10 +1,11 @@
-import {Traversal} from './traversal.js?v=56'
+import {drillable,bearingArea} from './section.js?v=60'
+import {Traversal} from './traversal.js?v=60'
 import {rigidWorld} from './rigid-world.js'
-import {Masonry} from './masonry.js'
-import {Impact} from './impact.js?v=55'
-import {shedGlazing,fracturePane,releaseGlazing,stepGlazing} from './glazing.js'
-import {fracture,isPlankFloor} from './fracture.js'
-import {breachRadius,perforate} from './perforate.js'
+import {Masonry} from './masonry.js?v=60'
+import {Impact} from './impact.js?v=60'
+import {shedGlazing,fracturePane,releaseGlazing,stepGlazing} from './glazing.js?v=60'
+import {fracture,isPlankFloor} from './fracture.js?v=60'
+import {breachRadius,perforate} from './perforate.js?v=60'
 import R from './rapier.mjs'
 import {Vector3,Quaternion,Euler,Matrix4} from './three.core.js'
 import {Structure} from './structure.js'
@@ -280,6 +281,7 @@ export class Simulation{
  // An anchored rim is a replacement for one logical node. All remaining
  // convex cells inherit the original support and leave when it fails.
  looseRim(id,kick){
+  const openings=this.openings.get(id)
   this.openings.delete(id)
   const rim=this.rims.get(id)
   if(!rim){
@@ -290,7 +292,21 @@ export class Simulation{
   this.rims.delete(id)
   const ids=[...rim]
   this.changes.push(['gone',ids])
-  for(const i of ids){this.n[i].anchored=false;this.create([i],kick)}
+  for(const i of ids)this.n[i].anchored=false
+  if(drillable(this.n[id])&&openings?.length){
+   // Reuse every surviving cell including its original finish and scars.
+   // Sections between severed courses fall as bonded caps, not a spray of
+   // long wedges. One proxy per cap keeps the contact count bounded.
+   const splits=openings.map(o=>o.y).sort((a,b)=>a-b)
+   const groups=Array.from({length:splits.length+1},()=>[])
+   for(const i of ids){
+    const y=this.n[i].uvOffset[1]
+    let j=0
+    while(j<splits.length&&y>splits[j])j++
+    groups[j].push(i)
+   }
+   for(const group of groups)this.create(group,kick)
+  }else for(const i of ids)this.create([i],kick)
   return true
  }
  pluck(p,kick){
@@ -389,18 +405,23 @@ export class Simulation{
   const {id}=root,planks=isPlankFloor(root),old=this.rims.get(id)
   if(!old&&this.removed.has(id))return false
   const seed=opening?.seed??(Math.imul(id+11,393241)+this.fractures)
-  const span=[root.w,root.h,root.d].sort((a,b)=>a-b)[1]
+  const pier=drillable(root)
+  const inv=root.r.clone().invert()
+  const anchor=point.clone().sub(root).applyQuaternion(inv)
+  const aim=pier&&kick?.drive?kick.drive.clone().applyQuaternion(inv):null
+  const axis=pier?(opening?.axis??(aim?Math.abs(aim.x)>Math.abs(aim.z)?0:2:
+   Math.abs(anchor.x)*root.d>Math.abs(anchor.z)*root.w?0:2)):undefined
+  const span=pier?(axis===2?root.w:root.d):[root.w,root.h,root.d].sort((a,b)=>a-b)[1]
   // Painted door leaves retain the existing follow-up to knock them free.
   const wide=mode==='hammer'&&!planks&&span>1.15&&!(root.mat==='paint'&&root.role==='skin')
-  const extent=wide?Math.max(radius,Math.min(span*.43,.66)):radius
-  const inv=root.r.clone().invert()
+  const extent=pier?Math.max(radius,span*.82):wide?Math.max(radius,Math.min(span*.43,.66)):radius
   const cells=old?[...old]:[id]
   const blast=mode==='blast'
   // A through-tear bends the retained skin and the ejected plug in
   // the same rest frame. Convex contacts keep their true cut outline.
   let fold=null,lip=null
-  if(root.mat==='concrete'&&span>.72){
-   const dims=[root.w,root.h,root.d],k=dims.indexOf(Math.min(...dims))
+  if(root.mat==='concrete'&&(pier||span>.72)){
+   const dims=[root.w,root.h,root.d],k=axis??dims.indexOf(Math.min(...dims))
    const center=point.clone().sub(root).applyQuaternion(inv).toArray()
    center[k]=Math.sign(center[k]||1)*dims[k]*.5
    lip=[...center,k,radius*1.92,1,seed]
@@ -421,7 +442,7 @@ export class Simulation{
     const side=Math.abs(local.getComponent(z))
     if(Math.hypot(gap/(blast?.785:.25),side/(blast?.585:.16))>1)continue
    }
-   const parts=planks?fracture(p,local,mode,seed+i):perforate(p,local,mode,seed,radius,extent)
+   const parts=planks?fracture(p,local,mode,seed+i):perforate(p,local,mode,seed,radius,extent,axis)
    if(!parts.some(q=>!q.zone))continue
    if(!validCut(p,parts)){this.rejectedCuts++;continue}
    this.commitCut(p,parts,point,kick,mode,root,null,fold,lip)
@@ -433,20 +454,29 @@ export class Simulation{
   if(rim)for(const i of rim)remaining+=this.n[i].volume
   const fraction=remaining/volumeOf(root)
   this.graph.hp[id]=Math.min(this.graph.hp[id],fraction*this.graph.capacity[id])
-  if(fraction<.085){
+  if(opening)opening.radius=radius
+  else if(extent>radius||pier){
+   const list=this.openings.get(id)||[]
+   if(list.length===8)list.shift()
+   list.push({point:point.clone(),seed,radius,extent,axis,y:anchor.y})
+   this.openings.set(id,list)
+  }
+  let neck=1
+  if(pier&&rim){
+   // Re-evaluate old cuts too. A second opening from another side can
+   // finish a bridge of material the first strike left intact.
+   for(const o of this.openings.get(id)){
+    let area=0
+    for(const i of rim)area+=bearingArea(this.n[i],o.y)
+    neck=Math.min(neck,area/(root.w*root.d))
+   }
+   this.graph.hp[id]=Math.min(this.graph.hp[id]*.84,neck*this.graph.capacity[id])
+  }
+  if(fraction<.085||neck<.12){
    // Even the last thin edge must fall away as the remaining solids.
    if(!rim)this.rims.set(id,new Set())
    this.breakStatic(id,kick,false)
-  }else{
-   if(root.core)this.changes.push(['strain',id])
-   if(opening)opening.radius=radius
-   else if(extent>radius){
-    const list=this.openings.get(id)||[]
-    if(list.length===8)list.shift()
-    list.push({point:point.clone(),seed,radius,extent})
-    this.openings.set(id,list)
-   }
-  }
+  }else if(root.core)this.changes.push(['strain',id])
   return true
  }
  // A continued swing into empty space catches the fracture lip. Keep the
@@ -468,9 +498,10 @@ export class Simulation{
   }
   if(!best)return false
   const {root,opening}=best,{point,radius,extent}=opening
-  const kick={p:point,force:2.8}
+  const pier=drillable(root)
+  const kick={p:point,force:2.8,drive:pier?dir:undefined}
   this.frayCount=0
-  if(!this.punch(root,point,kick,'hammer',Math.min(radius+.22,extent),opening))return false
+  if(!this.punch(root,point,kick,'hammer',Math.min(radius+(pier?extent*.24:.22),extent),opening))return false
   this.emit('hit',point,root,1)
   this.settle(root.lot,kick)
   return true
@@ -533,7 +564,7 @@ export class Simulation{
    this.fleet?.blast(pt,radius,damage,force)
   }
   this.stream(pt.x,pt.z,21);this.frayCount=0;this.shardBudget=0;const kick={p:pt,force},touched=new Set(),a=this.graph,active=new Set(this.bodies.keys())
-  let sparks=0
+  let sparks=0,postCuts=0
   const candidates=this.scan(pt.x,pt.y,pt.z,radius)
   // On a masonry strike, localize the initial transfer into the supporting
   // frame too. Glass still shatters in the broader pressure wave.
@@ -570,6 +601,17 @@ export class Simulation{
      this.damage.imprint(p,pt,Math.min(.72,energy*.008),null,.43)
     }
     continue
+   }
+   // Concentrated contact excises a local plug; the surrounding pressure
+   // wave still follows the cheaper support graph for distant columns.
+   if(notify&&postCuts<2&&r<.24&&energy>55&&drillable(p)){
+    const width=Math.min(p.w,p.d)
+    const boreRadius=Math.min(.53,width*.76)*Math.sqrt(energy/156)*(1-r*2)
+    if(this.punch(p,pt,kick,'blast',boreRadius)){
+     postCuts++
+     touched.add(p.lot)
+     continue
+    }
    }
    if(energy>13&&energy<a.hp[id]&&this.damage.stamps<10)this.damage.imprint(p,pt,Math.min(1,energy*.014),null,.68)
    touched.add(p.lot)
@@ -643,7 +685,7 @@ export class Simulation{
    if(this.openings.size&&this.widen(eye,dir,depth))return
    for(const [i,rim] of this.rims){
     const node=this.n[i]
-    if(isPanel(node)&&!(node.mat==='paint'&&node.role==='skin'))continue
+    if(drillable(node)||isPanel(node)&&!(node.mat==='paint'&&node.role==='skin'))continue
     if(node.mat==='glass'&&node.w<1&&node.h<.7)continue
     const inv=node.r.clone().invert(),o=eye.clone().sub(node).applyQuaternion(inv),d=dir.clone().applyQuaternion(inv)
     const dim=[node.w,node.h,node.d],k=dim.indexOf(Math.min(...dim))
@@ -719,6 +761,18 @@ export class Simulation{
   this.emit('hit',point,p,.92);this.frayCount=0
   if(!g){
    const root=p.anchored?this.n[p.parent]:p
+   if(drillable(root)){
+    if(!p.anchored){
+     const marks=this.damage.hits.get(root.id)
+     if(!marks||marks.length<3){
+      this.damage.strike(root,point,dir,null,kick,true)
+      return
+     }
+    }
+    const radius=Math.min(root.w,root.d)*.23
+    if(this.punch(root,point,{...kick,drive:dir},'hammer',radius))this.settle(root.lot,kick)
+    return
+   }
    if(isPanel(root)){
     const solid=root.mat==='concrete'||root.mat==='metal'
     const prior=this.damage.hits.get(root.id)

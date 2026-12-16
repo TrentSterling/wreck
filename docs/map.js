@@ -1,4 +1,4 @@
-import {districts,kindNames,streets} from './layout.js'
+import {districts,kindNames,streets} from './layout.js?v=60'
 const $=id=>document.getElementById(id)
 export function cityMap(plan,loss,travel){
  const el=$('mapGrid'),buttons=[]
@@ -6,7 +6,7 @@ export function cityMap(plan,loss,travel){
  const describe=s=>{
   const [start,end]=plan.lots[s.id]
   const damage=Math.round(100*loss[s.id]/(end-start))
-  $('selection').textContent=s.address+'  ·  '+kindNames[s.kind]
+  $('selection').textContent=s.address+'  ·  '+(s.lab?'Materials Lab':kindNames[s.kind])
   $('condition').textContent=damage?damage+'% destroyed':'Intact'
  }
  for(let j=-2;j<3;j++)for(let i=-2;i<3;i++){
@@ -15,8 +15,9 @@ export function cityMap(plan,loss,travel){
    const row=districts.filter(s=>s.i===i&&s.j===j&&s.facing===facing)
    for(const s of row){
     const b=document.createElement('button')
-    b.title=kindNames[s.kind]+' · '+s.address;b.setAttribute('aria-label',b.title)
+    b.title=(s.lab?'Materials Lab':kindNames[s.kind])+' · '+s.address;b.setAttribute('aria-label',b.title)
     b.className=types[s.kind]
+    if(s.lab){b.style.boxShadow='inset 0 0 0 2px #ffc337';b.style.backgroundColor='#a56c17'}
     b.onmouseenter=b.onfocus=()=>describe(s)
     b.onclick=()=>travel(s)
     block.append(b);buttons[s.id]=b

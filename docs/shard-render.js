@@ -1,11 +1,11 @@
 // Fractured geometry is uploaded once. Only one row in a transform texture
 // changes when a fragment moves. Glass gets its own reflective, blended pass.
 import * as T from './three.module.js'
-import {scarFaces,roughFaces} from './scar-pieces.js?v=55'
-import {fragment,damage} from './scars.js?v=55'
-import {floorShader,remainingFinish,finishUniforms,glazing} from './materials.js'
-import {stoneFinish} from './stone-skin.js'
-import {isPlankFloor,boardCount} from './fracture.js'
+import {scarFaces,roughFaces} from './scar-pieces.js?v=60'
+import {fragment,damage,response} from './scars.js?v=60'
+import {floorShader,remainingFinish,finishUniforms,glazing} from './materials.js?v=60'
+import {stoneFinish} from './stone-skin.js?v=60'
+import {isPlankFloor,boardCount} from './fracture.js?v=60'
 
 // Only fractured, previously dented members need this shader. Keep the
 // same crack field in original material space even on a rotating fragment.
@@ -102,10 +102,18 @@ function patch(mat,poses,tiles,depth=false,glass=false,mats,scars,scan){
     float kind=floor(vTile.z+.5);
     if(kind==80.)diffuseColor.rgb=aggregateFinish(vTile.xy,1.)*diffuseColor.rgb;
     else if(kind==64.)diffuseColor.rgb=plankFinish(diffuseColor.rgb,vTile.xy);
+    else if(kind==81.||kind==82.)diffuseColor.rgb=coreFinish(diffuseColor.rgb,vTile.xy,kind==82.);
     else if(kind<128.){
      vec3 originalTint=diffuseColor.rgb;
      float texel=texture(wreckTiles,vec3(vTile.xy,mod(kind,32.))).r;
      diffuseColor.rgb*=texel;
+     if(kind==32.+${Object.keys(mats).indexOf('metal')}.||kind==96.+${Object.keys(mats).indexOf('metal')}.){
+       chipHeight+=.0018*texel;
+       burnish=.31+.58*texel;
+     }else if(kind==32.+${Object.keys(mats).indexOf('wood')}.||kind==32.+${Object.keys(mats).length}.){
+       chipHeight+=.0029*texel;
+       diffuseColor.gb*=vec2(.78,.58)+vec2(.25,.5)*texel;
+     }
      if(kind<16.)diffuseColor.rgb=oldSurface(diffuseColor.rgb,kind,texel,vOld,vTile.xy,originalTint);
      if(kind==${Object.keys(mats).indexOf('concrete')}.)chipHeight=relief+.0031*texel;
     }
@@ -117,7 +125,7 @@ function patch(mat,poses,tiles,depth=false,glass=false,mats,scars,scan){
     .replace('int row=int(slotLayer.x);','int row=int(slotLayer.x); vRest=rest; scarRow=slotLayer.y>=96. ? -1 : row;')
     .replace('if(a0.w>0.)vColor.rgb','if(a0.w>0.)scarRow=-1; if(a0.w>0.)vColor.rgb')
    s.fragmentShader=scarGLSL+s.fragmentShader.replace('#include <alphamap_fragment>',
-    'if(scarRow>=0){ vec2 meta=texelFetch(scars,ivec2(0,scarRow),0).xy; int scarCount=int(meta.x); float ductile=meta.y; float originalHeight=chipHeight;\n'+scarShade+'\n glazeLevel*=1.-spall;chipHeight-=originalHeight*spall;\n}\n#include <alphamap_fragment>')
+    'if(scarRow>=0){ vec3 meta=texelFetch(scars,ivec2(0,scarRow),0).xyz; float grainAxis=meta.z; int scarCount=int(meta.x); float ductile=meta.y; float originalHeight=chipHeight;\n'+scarShade+'\n glazeLevel*=1.-spall;chipHeight-=originalHeight*spall;\n}\n#include <alphamap_fragment>')
   }
  }
 }
@@ -242,7 +250,7 @@ export function shardRenderer(scene,mats){
   const variant=mulberry(Math.imul(p.id,275327))
   if(scarred){
    const a=batch.scars.image.data,at=slot*52
-   a[at]=marks.length;a[at+1]=p.mat==='metal'?1:p.mat==='concrete'?-1:0
+   a[at]=marks.length;a[at+1]=response(p.mat);a[at+2]=dims.indexOf(Math.max(...dims))
    marks.forEach(([x,y,z,k,r,power],i)=>{
     const o=at+4+i*8
     a[o]=x;a[o+1]=y;a[o+2]=z;a[o+3]=r;a[o+4+k]=power
@@ -269,12 +277,15 @@ export function shardRenderer(scene,mats){
    const crushed=cut&&!steel&&p.mat==='concrete'
    const rough=(cut&&mat==='concrete')||mat==='brick'
    const floor=boards&&axis===1&&!cut
-   const layer=crushed?80:floor?64:steel?96+layers.indexOf(mat):end?layers.length:rough?layers.length+1:layers.indexOf(mat)
+   const clay=p.mat==='clay'||p.mat==='brick'
+   const core=cut&&!steel&&(clay||p.mat==='plaster')
+   const layer=crushed?80:core?(clay?82:81):floor?64:steel?96+layers.indexOf(mat):end?layers.length:rough?layers.length+1:layers.indexOf(mat)
    tint.set(p.color)
    if(steel)tint.set(steelTip?0xe2aa7a:0x884127)
    else if(crushed)tint.set(0xccc6c1).multiplyScalar(.85+.23*variant)
+   else if(core&&clay)tint.lerp(dust.set(0xd78453),.54)
    else if(cut)tint.lerp(dust.set(raw[p.mat]||0xf4d5ab),clear?.96:.78).multiplyScalar(.89+variant*.2)
-   const us=crushed?1:end?3.4:rough?2.6:repeat.x*(cut?2.8:1),vs=crushed?1:end?3.4:rough?2.6:repeat.y*(cut?2.1:1)
+   const us=crushed||core?1:end?3.4:rough?2.6:repeat.x*(cut?2.8:1),vs=crushed||core?1:end?3.4:rough?2.6:repeat.y*(cut?2.1:1)
    // Convex faces are triangle fans, with flat normals across the whole face.
    for(let j=3;j<xyz.length-3;j+=3)for(let k=0;k<3;k++){
     const src=k===0?0:j+3*(k-1),dst=batch.used++
@@ -298,7 +309,7 @@ export function shardRenderer(scene,mats){
     }
     const shade=cut&&!crushed?.72+.44*mulberry(Math.imul(src+17*p.id,85297)):1
     batch.color.setXYZ(dst,Math.min(1,tint.r*shade),Math.min(1,tint.g*shade),Math.min(1,tint.b*shade))
-    batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel&&!crushed?32:0))
+    batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel&&!crushed&&!core?32:0))
    }
   }
   batch.starts[slot+1]=batch.used

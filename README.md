@@ -4,6 +4,18 @@
 
 A desktop browser demolition sandbox. Pry a single brick out of a wall, tear open a shutter, or pull the supports out of a building and watch the roof come down. Turn on structural X-ray to see what is still holding together.
 
+## [Faultline · 6.0 playtest](https://tront.xyz/wreck/faultline/)
+
+Use **Materials lab** on the title screen or **G → Concrete**. Test repeated blows on the left panel and look through the opening. Compare the layered plaster on the right. In the collapse bay, inspect a concrete post after four hammer strikes. Enlarge the opening until the remaining cross-section fails. **R** rebuilds the lab when you are there. The two North Quay tutorial stages keep their four-hit release.
+
+The [Rust kernel](kernel/README.md) generates irregular cut contours in the simulation worker with SIMD and a matching JavaScript fallback. **P** shows which backend is active and the hit/cache counts. JavaScript clips the convex cells, measures bearing area, tracks cut volume and updates connectivity. Rapier handles bodies and contacts. Three.js draws the persistent material surfaces, cut interiors and smaller effects. Flying dust and decorative splinters are visual effects. The cross-section calculation is a gameplay approximation for upright posts.
+
+Press **Y** after playing to open replay and photo controls. Use **,** and **.** to step recorded samples, **F** for free camera, drag to look and use WASD and Space/C to move. Adjust the lens and sun, then save an HD or 4K PNG. Export temporarily renders at 16:9 and can stall on slower devices. **Y** restores live play. Replay records structural changes and omits transient particles.
+
+The [loop](docs/loop.mp4), loading image and social image use in-game footage. To capture new source material install Playwright and its Chromium browser, then run `npm run capture`. Add `-- --video` with FFmpeg installed for the video source. This workflow stages a temporary copy and writes to `captures/`. It does not replace the published images.
+
+Use `node tests/kernel.mjs --bench` for the contour microbenchmark. Use the same build and seed for comparisons within 6.0. The new lab replaces a warehouse and the fracture geometry changes physics outcomes, so old damage hashes will differ. Publish this branch under `/wreck/faultline/` alongside the stable snapshot.
+
 ## Roof climb · 5.6
 
 Start at North Quay or press **G → Roof climb**. Hammer the two closest teal columns in either order. Let the front edge land, then walk up the concrete to the gallery. Look left and right for the next two supports. Bring that span down to reach the upper deck at 7.29 m. Press **R** to rebuild the city.

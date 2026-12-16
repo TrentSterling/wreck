@@ -47,7 +47,7 @@ let rods=0,bent=0
 for(const c of pieces){
  assert.deepEqual(c.scars,old)
  const {batch,slot}=view.byId[c.id].shard
- assert.equal(batch.scars.image.data[slot*52],old.length)
+ assert.equal(batch.scars.image.data[slot*52],old.length+(c.anchored?1:0))
  for(let j=0;j<batch.used;j++){
   if(batch.slotLayer.getX(j)!==slot)continue
   if(batch.slotLayer.getY(j)>=96){rods++;continue}

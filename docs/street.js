@@ -1,7 +1,7 @@
 import {waterfront} from './waterfront.js?v=54'
 import * as T from './three.module.js';
 
-import {districts,streets} from './layout.js';
+import {districts,streets} from './layout.js?v=60';
 
 // Build static terrain and instanced, movable pieces in the same coordinate frame.
 // Only send collision dimensions and attachment IDs across the worker boundary.

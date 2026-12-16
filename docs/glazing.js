@@ -1,5 +1,5 @@
 import {Vector3,Quaternion} from './three.core.js'
-import {splitPane,crackEdges} from './pane.js'
+import {splitPane,crackEdges} from './pane.js?v=60'
 
 const position=p=>new Vector3().copy(p)
 function limits(s){
@@ -16,12 +16,16 @@ function drop(s,p,kick,inherit,normal){
  const away=at.clone().sub(kick.p)
  const blast=kick.force>6,energy=blast?Math.max(.9,kick.force*(1-away.length()/5.2)):1.5
  const v=inherit?inherit.v.clone():new Vector3()
- const speed=energy*(.36+s.random()*.44)
+ // Thin teeth leave the frame first. Large blades carry more inertia
+ // and tumble around the line where the radial crack bent the pane.
+ const mobility=Math.max(.62,Math.min(1.54,Math.pow(.005/Math.max(1e-6,p.volume),.19)))
+ const speed=energy*(.36+s.random()*.44)*mobility
  v.addScaledVector(away.normalize(),speed)
  v.addScaledVector(normal,speed*(.32+s.random()*.72)*(normal.dot(away)<0?-1:1))
  v.y+=blast?energy*.16:-.44-s.random()*.74
  v.clampLength(0,23)
- const spin=new Vector3(s.random()-.5,s.random()-.5,s.random()-.5).setLength(2.7+s.random()*7+energy*.22)
+ const spin=new Vector3(s.random()-.5,s.random()-.5,s.random()-.5)
+ spin.addScaledVector(away.cross(normal),1.2).setLength((2.7+s.random()*7+energy*.22)*mobility)
  if(!kick.cosmetic&&p.volume>.035&&b.bodies<5&&s.hot<285){
   const g=s.create([p.id],null,inherit)
   g.rb.setLinvel(v,true);g.rb.setAngvel(spin,true)

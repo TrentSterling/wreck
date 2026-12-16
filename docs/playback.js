@@ -1,8 +1,10 @@
-import {Vector3} from './three.core.js'
+import {Vector2,Vector3} from './three.core.js'
 const $=id=>document.getElementById(id)
-export function playback(tape,camera,renderer,leave){
+export function playback(tape,camera,renderer,leave,sun){
  let follow=true,yaw=0,pitch=0,last=-1,time=0,rate=.5,run=false,drag
  const keys=new Set(),pos=new Vector3()
+ const savedSun=new Vector3(),axis=new Vector3(0,1,0)
+ let savedFov=62,photoWidth=0
  const slider=$('timeline')
  function setRun(v){run=v;$('run').textContent=v?'Pause':'Play'}
  function seek(t){
@@ -12,6 +14,8 @@ export function playback(tape,camera,renderer,leave){
  }
  function setFollow(v){follow=v;$('follow').textContent=follow?'Free cam':'Follow'}
  function open(){
+  savedFov=camera.fov;savedSun.copy(sun.position)
+  $('lens').value=Math.round(savedFov);$('azimuth').value=0
   setFollow(true)
   tape.open()
   document.body.classList.add('replaying');$('replay').hidden=false
@@ -21,6 +25,8 @@ export function playback(tape,camera,renderer,leave){
   pos.fromArray(cam);yaw=cam[3];pitch=cam[4]
  }
  function close(){
+  photoWidth=0;sun.position.copy(savedSun)
+  camera.fov=savedFov;camera.updateProjectionMatrix()
   keys.clear();drag=null;tape.close();$('replay').hidden=true
   document.body.classList.remove('replaying')
   renderer.shadowMap.needsUpdate=true;leave()
@@ -30,7 +36,44 @@ export function playback(tape,camera,renderer,leave){
   rate=rate===1?.25:rate*2
   $('rate').textContent=rate===1?'1×':rate===.5?'½×':'¼×'
  }
+ function step(delta){
+  setRun(false)
+  tape.seek(time)
+  const i=Math.max(0,Math.min(tape.frames.length-1,tape.cursor+delta))
+  seek(tape.frames[i].t)
+ }
+ $('prevFrame').onclick=()=>step(-1)
+ $('nextFrame').onclick=()=>step(1)
+ $('azimuth').oninput=()=>{
+  sun.position.copy(savedSun).sub(sun.target.position).applyAxisAngle(axis,+$('azimuth').value*Math.PI/180).add(sun.target.position)
+  renderer.shadowMap.needsUpdate=true
+ }
+ $('photo').onclick=()=>{setRun(false);photoWidth=+$('resolution').value}
+ function render(drawScene){
+  if(!photoWidth)return drawScene()
+  const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio(),aspect=camera.aspect
+  const w=Math.min(photoWidth,renderer.capabilities.maxTextureSize),h=Math.round(w*9/16)
+  photoWidth=0
+  try{
+   camera.aspect=w/h;camera.updateProjectionMatrix()
+   renderer.setDrawingBufferSize(w,h,1)
+   drawScene()
+   renderer.domElement.toBlob(blob=>{
+    if(!blob){$('photo').textContent='Retry PNG';return}
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(blob);a.download='wreck-'+Date.now()+'.png';a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+   })
+  }catch(err){console.warn(err);$('photo').textContent='Retry PNG'}
+  finally{
+   renderer.setRenderTarget(null)
+   renderer.setDrawingBufferSize(size.x,size.y,ratio)
+   camera.aspect=aspect;camera.updateProjectionMatrix()
+   drawScene()
+  }
+ }
  function down(e){
+  if(e.code==='Comma'||e.code==='Period'){step(e.code==='Comma'?-1:1);return}
   if(e.code==='KeyY'||e.code==='Escape')close()
   else if(e.code==='KeyT')speed()
   else if(e.code==='KeyP')play()
@@ -55,6 +98,7 @@ export function playback(tape,camera,renderer,leave){
  window.addEventListener('pointerup',()=>drag=null)
  window.addEventListener('keyup',e=>keys.delete(e.code))
  function draw(dt,elapsed=dt){
+  camera.fov=+$('lens').value;camera.updateProjectionMatrix()
   if(run)seek(time+Math.min(elapsed,2)*rate)
   const f=tape.seek(time)
   if(tape.cursor!==last){last=tape.cursor;renderer.shadowMap.needsUpdate=true}
@@ -67,5 +111,5 @@ export function playback(tape,camera,renderer,leave){
   pos.copy(camera.position)
   return [f.extras,run?dt*rate:0]
  }
- return {open,down,draw,get follow(){return follow}}
+ return {open,down,draw,render,get follow(){return follow}}
 }

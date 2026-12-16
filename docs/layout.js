@@ -19,6 +19,7 @@ function buildRow(i,j,facing){
   const street=streets[j+(facing===1?3:2)]
   const address=(100*(i+3)+50+24*k+(facing<0?1:0))+' '+street+' St'
   districts.push({id,x,z,kind,facing,i,j,seed,address})
+  if(id===65)districts[id].lab=true
  }
 }
 buildRow(0,0,1)

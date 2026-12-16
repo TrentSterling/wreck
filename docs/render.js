@@ -1,13 +1,13 @@
-import {splitPane} from './pane.js'
-import {damageView} from './scars.js?v=55'
+import {splitPane} from './pane.js?v=60'
+import {damageView} from './scars.js?v=60'
 import {brickRenderer} from './brick-view.js?v=55'
 import {brickRain} from './brick-rain.js?v=55'
 import {courses} from './courses.js'
 import {Tape} from './tape.js?v=55'
 import * as T from './three.module.js'
-import {shardRenderer} from './shard-render.js?v=55'
-import {materialSteps} from './materials.js?v=54'
-import {isPlankFloor,boardCount} from './fracture.js'
+import {shardRenderer} from './shard-render.js?v=60'
+import {materialSteps} from './materials.js?v=60'
+import {isPlankFloor,boardCount} from './fracture.js?v=60'
 const V=(...v)=>new T.Vector3(...v), M=()=>new T.Matrix4(), Q=()=>new T.Quaternion()
 const unit=V(1,1,1),empty=M().makeScale(0,0,0),temp=M(),tmp=M()
 export function buildRenderer(scene,plan){

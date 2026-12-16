@@ -254,11 +254,45 @@ function plankFracture(p,src,hit,mode,rand){
  }
  return result
 }
+// Secondary blows into a severed beam should peel along the original grain.
+// Keep the previous polyhedron and cut a narrow runout before cross-cutting
+// the two fibres. The opposing rakes leave a fork instead of a diagonal slab.
+function recutTimber(p,src,hit,rand,size,order,hammer){
+ const [i,j,k]=order,L=size[i],B=size[j],D=size[k]
+ const axis=(a,b,c)=>V().setComponent(i,a).setComponent(j,b).setComponent(k,c)
+ const seam=axis(rand(-.18,.18)*B/L,1,rand(-.15,.15)*B/D)
+ const lanes=split(src,seam,seam.dot(hit),.29)
+ const result=[]
+ for(let lane=0;lane<2;lane++){
+  const strip=lanes[lane]
+  if(!strip)continue
+  const rake=(lane?1:-1)*Math.min(.43*L,2.6*B)*rand(.53,1)
+  const n=axis(1,rake/B,rand(-.18,.18)*rake/D)
+  const at=n.dot(hit)
+  const add=(faces,zone)=>{const p=solid(faces,zone);if(p)result.push(p)}
+  if(hammer){
+   const gap=Math.min(.119,L*.21)+Math.abs(n.getComponent(k))*D
+   const [left,tail]=split(strip,n,at-gap)
+   const [chip,right]=split(tail,n,at+gap)
+   add(left,-1);add(chip,0);add(right,1)
+  }else{
+   const [a,b]=split(strip,n,at,.23)
+   add(a,0);add(b,0)
+  }
+ }
+ return result
+}
 export function fracture(p,hit,mode='hammer',seed=187){
  const rand=(a,b)=>a+(b-a)*((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)
  const src=source(p)
  if(isPlankFloor(p))return plankFracture(p,src,hit,mode,rand)
  const size=[p.w,p.h,p.d],order=[0,1,2].sort((a,b)=>size[b]-size[a])
+ if(p.faces&&(p.mat==='wood'||p.mat==='siding'||p.mat==='paint')){
+  const grain=p.originalSize||size
+  const axes=order.slice().sort((a,b)=>grain[b]-grain[a])
+  if(p.core||grain[axes[0]]>2.1*grain[axes[1]])
+   return recutTimber(p,src,hit,rand,size,axes,mode==='hammer')
+ }
  const [i,j,k]=order,L=size[i],B=size[j],D=size[k]
  const along=(a,b,c)=>V().setComponent(i,a).setComponent(j,b).setComponent(k,c)
  if(!p.faces&&p.mat==='concrete'&&p.role==='frame'&&L>2.3*B&&D>.11)
@@ -308,7 +342,7 @@ export function fracture(p,hit,mode='hammer',seed=187){
     ;[strip,rest]=split(rest,n,B*((b+1+rand(-.21,.21))/count-.5))
    }
    const tip=(b%2?1:-1)*jag*rand(.33,.94)
-   const n=along(1,rand(-2.4,2.4),rand(-.73,.73))
+   const n=along(1,(b%2?1:-1)*rand(1.2,3.25),rand(-.51,.51))
    const at=along(x+tip,B*((b+.5)/count-.5),0)
    if(blast){
     const gap=L*rand(.085,.158)

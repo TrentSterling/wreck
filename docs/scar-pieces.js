@@ -3,7 +3,7 @@ import {rodSegments} from './rod-segments.js'
 
 // Non-uniform grid in the member's rest frame. Retain original dent samples,
 // including the centre and the outer ring. Thin sheet bends go straight through.
-function stations(dims,mat,hits){
+function stations(dims,mat,hits,post){
  const heavy=hits.some(h=>h[5]>.95),steps=heavy?13:6
  const samples=dentSamples(dims,hits,steps)
  const ordered=[...hits].sort((a,b)=>b[5]-a[5])
@@ -11,9 +11,9 @@ function stations(dims,mat,hits){
  // of distributed strikes. Preserve every other intact sample in its core.
  const center=ordered[0]
  const dense=heavy&&hits.every(h=>Math.hypot(h[0]-center[0],h[1]-center[1],h[2]-center[2])<h[4]*.35)
- const spacing=dense?.15:(heavy?.19:.42)*Math.min(1.55,1+.12*(hits.length-1))
+ const spacing=post?.255:dense?.15:(heavy?.19:.42)*Math.min(1.55,1+.12*(hits.length-1))
  const gap=Math.min(...hits.map(h=>h[4]))*spacing
- const offsets=dense?[0,13,-13,2,-2,4,-4,6,-6,8,-8,10,-10]:heavy?[0,13,-13,3,-3,6,-6,9,-9]:[0,6,-6,3,-3]
+ const offsets=post?[0,13,-13,4,-4,8,-8]:dense?[0,13,-13,2,-2,4,-4,6,-6,8,-8,10,-10]:heavy?[0,13,-13,3,-3,6,-6,9,-9]:[0,6,-6,3,-3]
  return samples.map((axis,k)=>{
   if(mat==='metal'&&hits.every(h=>h[3]===k&&dims[k]<h[4]*.72))return [axis[0],axis.at(-1)]
   const keep=new Set([axis[0],axis.at(-1)])
@@ -116,11 +116,18 @@ export function roughFaces(p){
  return out
 }
 
+// A single transferred batch shares its original marks by reference. Every
+// child of the same pier must see the same lattice (including recuts).
+// The weak key expires with the last fragment and cannot keep rubble alive.
+const postSamples=new WeakMap()
 export function scarFaces(p,source=p.faces){
  const hits=p.scars,dims=p.originalSize,off=p.uvOffset||[0,0,0]
  const plain=f=>({xyz:f.xyz,rest:f.xyz,cut:f.cut})
  if(!hits?.length||!dims)return source.map(plain)
- const out=[],steel=p.mat==='metal',cache=new Map()
+ const post=p.mat==='concrete'&&p.role==='frame'&&dims[1]>1.8*Math.max(dims[0],dims[2])&&hits.length>=3
+ const shared=post&&postSamples.get(hits)
+ const reuse=shared&&shared.dims.every((d,i)=>d===dims[i])&&shared.count===hits.length
+ const out=[],steel=p.mat==='metal',cache=reuse?shared.cache:new Map()
  function near(lo,hi,margin,box=false){
   for(const h of hits){
    let dist=0
@@ -133,7 +140,7 @@ export function scarFaces(p,source=p.faces){
   }
   return false
  }
- let grid
+ let grid=reuse?shared.grid:null
  function emit(poly,cut,delta){
   const rest=[],xyz=[]
   for(const q of poly){
@@ -214,7 +221,10 @@ export function scarFaces(p,source=p.faces){
    poly.push(q)
   }
   if(!near(lo,hi,1.19,true)){out.push(plain(face));continue}
-  grid??=stations(dims,p.mat,hits)
+  if(!grid){
+   grid=stations(dims,p.mat,hits,post)
+   if(post)postSamples.set(hits,{cache,dims,grid,count:hits.length})
+  }
   const first=[],last=[]
   for(let k=0;k<3;k++){
    const axis=grid[k]

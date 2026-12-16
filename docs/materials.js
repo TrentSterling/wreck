@@ -238,12 +238,17 @@ function finish(name){
       diffuseColor.rgb+=vec3(.096,.082,.057)*salt;
     `;
     case 'metal':return `
-      float oxide=smoothstep(.74,.98,wear.b+.41*nearEdge+.22*trickle);
+      // Rust blooms at wet edges and runs in streaks onto the finish.
+      float metalWear=wear.b+.41*nearEdge+.22*trickle;
+      float oxide=smoothstep(.74,.98,metalWear);
+      float stain=smoothstep(.51,.83,metalWear)*trickle;
+      diffuseColor.rgb*=1.-vec3(.07,.25,.37)*stain;
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.073,.024)*(.41+.69*wear.r),oxide*.86);
     `;
     case 'concrete':case 'brick':case 'plaster':return `
       ${name==='concrete'?'diffuseColor.rgb=firedSurface(diffuseColor.rgb,tint,coatingUV,vWeather.z,sampledDiffuseColor.r,wear);':''}
-      diffuseColor.rgb+=vec3(.18,.16,.123)*salt*(.33+groundDirt);
+      float tide=groundDirt*(1.-groundDirt)*wear.a*wear.b;
+      diffuseColor.rgb+=vec3(.18,.16,.123)*salt*(.33+groundDirt)+vec3(.17,.15,.128)*tide;
       diffuseColor.rgb*=1.-vec3(.18,.071,.24)*groundDirt*wear.b;
     `;
     case 'roof':return `

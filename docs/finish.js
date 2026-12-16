@@ -1,4 +1,4 @@
-import {airPass,composeAir} from './light-shafts.js?v=55'
+import {airPass,composeAir} from './light-shafts.js?v=60'
 import * as T from './three.module.js'
 
 // A fracture can stall a single frame while the rest of the scene is cheap.
@@ -92,7 +92,9 @@ const fragmentShader=`
    const mat2 rotate30=mat2(.8660254,.5,-.5,.8660254);
    float o=0.;
    for(int i=0;i<3;i++){
-     float r=highDetail?max(1.45,radius*.28):mix(1.5,radius,.26+.22*float(i));
+     // Reuse the nearest pair for tight seams on broken surfaces. Keep
+     // the distant pair for large overhangs. Sampling cost stays fixed.
+     float r=highDetail?max(1.45,radius*(.105+.154*float(i))):mix(1.5,radius,.26+.22*float(i));
      o+=blocker(dir,n,ray,z,r)+blocker(-dir,n,ray,z,r);
      if(highDetail){
        vec2 side=rotate30*dir;
@@ -100,7 +102,7 @@ const fragmentShader=`
      }
      dir=rotate60*dir;
    }
-   return min(.65,o*(highDetail?.178:.328))*(1.-smoothstep(24.,48.,z));
+   return min(.69,o*(highDetail?.198:.328))*(1.-smoothstep(24.,48.,z));
  }
  float luma(vec3 c){return sqrt(max(0.,dot(c,vec3(.24,.66,.10))));}
  vec3 rgb(vec2 delta){return texture2D(image,vUv+delta).rgb;}
@@ -188,7 +190,7 @@ export function makeFinish(renderer,light){
   renderer.setRenderTarget(null)
   renderer.clear();renderer.render(xray?copy:pass,orthographic)
  }
- function dispose(){air.dispose();target.dispose();geometry.dispose();mat.dispose()}
+ function dispose(){air.dispose();target.dispose();geometry.dispose();mat.dispose();copy.material.dispose()}
  async function prepare(scene,camera,quality){
   const saved=renderer.getRenderTarget()
   if(quality!=='lite')renderer.setRenderTarget(target)

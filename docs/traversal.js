@@ -25,7 +25,7 @@ export class Traversal{
   const s=this.s,len=Math.hypot(x,z)
   if(len<.001)return
   const dir=new Vector3(x/len,0,z/len)
-  const reach=high?.76:.54,limit=high?1.66:1.08
+  const reach=high?.76:.54,limit=1.78
   const origin=v().copy(t).addScaledVector(dir,reach)
   origin.y+=limit-foot+.02
   const hit=s.world.castRayAndGetNormal(new R.Ray(origin,down),limit+.04,true,undefined,mask,s.cap)
@@ -34,7 +34,10 @@ export class Traversal{
   const normal=hit.normal
   const angle=-(normal.x*dir.x+normal.z*dir.z)/normal.y
   const edge=rise-Math.max(0,angle)*(reach-.32)
-  if(edge<.27||edge>(high?1.62:.86))return
+  // A slab can be propped on a broken pillar. Allow a hands-up mantle
+  // on a pinned ramp while keeping the short walk-up limit elsewhere.
+  const ramp=hit.collider.parent()?.bearing
+  if(edge<.27||edge>(high?1.62:ramp?1.46:.86))return
   // Auto-climb substantial debris. Climbing a taller barrier requires Space.
   const node=s.n[s.byHandle.get(hit.collider.handle)]
   if(!high&&edge>.51&&!node?.core&&!node?.faces)return
