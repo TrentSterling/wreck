@@ -1,8 +1,9 @@
 // Foundry 5. Each facade infill, gallery and roof panel lands on the same
 // posts and seats that are visible from the shop floor. All dimensions in m.
 export function foundry(add,link){
- const concrete=0xeadcc1,porcelain=0xfff4d5,iron=0x293d44,teal=0x19747a,blue=0x234e5b
- const gold=0xffb921,orange=0xed6028,rust=0xa95338,glass=0x60949e,ash=0xa69e90
+ const concrete=0xeadcc1,porcelain=0xfff4d5,iron=0x18272a,teal=0x146869,blue=0x23414a
+ const gold=0xffa117,orange=0xed6028,rust=0xa95338,glass=0x7ba4a5,ash=0xa69e90
+ const signal=0xff920c,creamTile=0xe3d6bc,cedar=[0x905338,0xb67142,0x885338,0xa76537]
  const X=[-6.25,-2.15,2.15,6.25],Z=[-6.5,-2.9,.7,4.3],signs=[-1,1]
  const put=(parent,x,y,z,w,h,d,m,c,role='trim',rz=0,rx=0)=>{
   const id=add(x,y,z,w,h,d,m,c,role,rz,rx)
@@ -11,12 +12,12 @@ export function foundry(add,link){
  }
  const metal=(parent,x,y,z,w,h,d,c,role,rz,rx)=>put(parent,x,y,z,w,h,d,'metal',c,role,rz,rx)
  const bind=(i,b)=>{link(i,b);return i}
- const floor=[],posts=[],caps=[],ties=[]
+ const floor=[],posts=[],caps=[],ties=[],headers=[]
  const base=(x,z)=>floor[(x<-2.15?0:x>2.15?2:1)+3*(z<-2.9?0:z>.7?2:1)]
  for(let j=0;j<3;j++)for(let i=0;i<3;i++){
   const l=X[i]-(i===0?.25:0),r=X[i+1]+(i===2?.25:0)
   const b=Z[j]-(j===0?.25:0),f=Z[j+1]+(j===2?.25:0)
-  floor.push(add((l+r)/2,.09,(b+f)/2,r-l-.005,.18,f-b-.005,'concrete',(i+j)%2?0xb2aca0:0xbeb8ac,'foundation'))
+  floor.push(add((l+r)/2,.09,(b+f)/2,r-l-.005,.18,f-b-.005,'concrete',0xbcb5a8,'foundation'))
  }
  // Front bollard guards and diagonal hazard plates.
  function hazard(parent,x,z,side){
@@ -27,30 +28,26 @@ export function foundry(add,link){
   const row=[]
   posts.push(row)
   for(const x of X){
-   const front=z===4.3,inner=Math.abs(x)<3&&z<4.3&&z>-6.5
+   const inner=Math.abs(x)<3&&z<4.3&&z>-6.5
    const span=inner?.265:.436
    const anchor=base(x,z)
-   const foot=put(anchor,x,.322,z,span+.082,.284,span+.082,'concrete',ash,'frame')
-   const post=put(foot,x,3.283,z,span,5.638,span,inner?'metal':'concrete',inner?teal:concrete,'frame')
+   const foot=put(anchor,x,.322,z,span+.038,.284,span+.038,'concrete',inner?ash:teal,'frame')
+   const post=put(foot,x,3.283,z,span,5.638,span,inner?'metal':'concrete',teal,'frame')
    row.push(post)
    put(post,x,5.92,z,span+.101,.316,span+.114,'concrete',concrete)
-   if(front)hazard(post,x,z+.284,Math.sign(x))
    if(inner){
     for(const s of signs)metal(post,x,3.281,z+s*.15,.34,5.61,.031,blue)
     hazard(post,x,z+.193,Math.sign(x))
-   }
-   if(!inner&&Math.abs(x)>6){
-    const side=Math.sign(x)
-    metal(post,x+side*.244,2.66,z,.049,4.233,.187,teal)
    }
   }
  }
  // Portal beams, toothed steel lattice and longitudinal bearing ledgers.
  for(let j=0;j<4;j++){
-  caps[j]=[];ties[j]=[]
+  caps[j]=[];ties[j]=[];headers[j]=[]
   for(let i=0;i<3;i++){
    const span=X[i+1]-X[i],x=(X[i+1]+X[i])/2,z=Z[j]
    const h=bind(put(posts[j][i],x,6.297,z,span-.006,.39,.444,'concrete',concrete,'frame'),posts[j][i+1])
+   headers[j][i]=h
    const bottom=metal(h,x,6.551,z,span-.012,.116,.23,blue,'roof')
    ties[j][i]=bottom
    const upper=metal(null,x,7.354,z,span-.014,.126,.194,teal,'roof')
@@ -61,12 +58,11 @@ export function foundry(add,link){
    caps[j][i]=upper
    if(j===0||j===3){
     const out=j===0?-1:1
-    const fascia=metal(h,x,6.944,z+.239*out,span-.008,.894,.142,teal,'skin')
-    metal(fascia,x,6.583,z+.322*out,span-.012,.082,.033,gold)
-    for(let b=0;b<9;b++)metal(fascia,x+(b-4)*span/9,7.015,z+.332*out,.051,.604,.046,blue)
-    metal(h,x,6.27,z+.245*out,span-.016,.071,.041,blue)
-    const returnLip=metal(upper,x,7.517,z+.206*out,span-.006,.198,.412,blue)
-    metal(returnLip,x,7.655,z+.266*out,span-.013,.077,.369,teal)
+    const fascia=put(h,x,6.944,z+.239*out,span-.008,.894,.142,'concrete',concrete,'skin')
+    metal(fascia,x,7.303,z+.322*out,span-.012,.091,.033,signal)
+    metal(h,x,6.17,z+.245*out,span-.016,.071,.041,iron)
+    const returnLip=metal(upper,x,7.517,z+.206*out,span-.006,.198,.412,iron)
+    metal(returnLip,x,7.655,z+.266*out,span-.013,.077,.369,blue)
    }
   }
  }
@@ -77,8 +73,8 @@ export function foundry(add,link){
   if(!i||i===2){
    const side=i===0?-1:1,k=i===0?0:3
    const beam=bind(metal(posts[j][k],X[k],6.27,z,.358,.31,3.148,teal,'frame'),posts[j+1][k])
-   const fascia=metal(beam,side*6.25,6.929,z,.179,1.002,3.243,teal,'skin')
-   metal(fascia,side*6.371,6.573,z,.068,.087,3.252,gold)
+   const fascia=put(beam,side*6.25,6.929,z,.179,1.002,3.243,'concrete',concrete,'skin')
+   metal(fascia,side*6.371,7.303,z,.068,.091,3.252,signal)
   }
   const purlins=[]
   for(const side of signs){
@@ -102,38 +98,35 @@ export function foundry(add,link){
    ?put(p,v+sgn*t,y,u+du,d,h,w,m,c,r)
    :put(p,u+du,y,v+sgn*t,w,h,d,m,c,r)
   const band=bind(place(left,0,3.637,0,width,.357,.323,'concrete',concrete,'frame'),right)
-  place(band,0,3.664,.203,width-.015,.213,.079,'metal',teal)
+  if(!front)place(band,0,3.525,.203,width-.015,.083,.079,'metal',signal)
   function wallLights(parent,bottom,top,columns,rows){
    const h=(top-bottom)/rows,w=width/columns
    for(let k=0;k<=columns;k++){
     const du=(k-columns*.5)*w
-    const jamb=place(parent,du,(bottom+top)/2,.025,.055,top-bottom-.006,.145,'metal',iron)
+    const jamb=place(parent,du,(bottom+top)/2,.025,.043,top-bottom-.006,.125,'metal',iron)
     if(k===columns)continue
     for(let row=0;row<rows;row++){
      const c=du+w/2
-     place(jamb,c,bottom+(row+.5)*h,-.015,w-.057,h-.058,.043,'glass',row%2?0x75a4ad:glass,'glass')
-     place(jamb,c,bottom+row*h+.0004,.019,w-.063,.055,.108,'metal',blue)
+     place(jamb,c,bottom+(row+.5)*h+.021,-.015,w-.047,h-.047,.031,'glass',glass,'glass')
+     place(jamb,c,bottom+row*h+.021,.019,w-.048,.042,.108,'metal',iron)
     }
    }
   }
   if(front&&i===1){
-   const head=place(band,0,3.945,.12,width-.006,.25,.398,'metal',blue,'skin')
+   const head=place(band,0,3.945,.12,width-.006,.25,.398,'metal',iron,'skin')
    for(const s of signs){
     place(head,s*(width*.5-.053),1.82,.077,.1,3.268,.207,'metal',iron)
-    place(band,s*1.436,3.277,.357,.696,.159,.264,'metal',iron)
+    place(band,s*1.436,3.352,.113,.696,.155,.242,'metal',iron)
+    place(band,s*1.436,3.253,.112,.64,.037,.157,'paint',0xfffddd)
    }
-   const awning=place(head,0,3.969,.684,4.2,.113,.916,'metal',teal,'skin')
-   place(awning,0,3.933,1.152,4.256,.168,.069,'paint',gold)
-   for(let k=-1;k<=1;k++)place(awning,k*1.38,3.872,.737,1.194,.067,.139,'paint',porcelain)
    // An oversize enamel 05 marker has separate removable strokes.
-   const back=place(head,0,5.05,.095,width,1.954,.253,'metal',blue,'skin')
+   const back=place(head,0,5.079,.095,width,2.004,.253,'concrete',concrete,'skin')
    for(const s of signs){
-    place(back,s*1.809,5.052,.253,.101,1.843,.071,'paint',gold)
-    for(let n=0;n<4;n++)place(back,s*(1.21+n*.153),5.052,.254,.066,1.287,.067,'metal',teal)
+    for(let n=0;n<2;n++)place(back,s*(1.235+n*.333),5.052,.239,.294,.102,.027,'metal',signal)
    }
    for(const k of [0,1]){
     const cx=k?.515:-.515
-    const stroke=(x,y,w,h)=>place(back,cx+x,5.052+y,.279,w,h,.108,'paint',k?gold:porcelain)
+    const stroke=(x,y,w,h)=>place(back,cx+x,5.052+y,.238,w,h,.027,'paint',0x123f42)
     for(const s of signs)stroke(0,s*.66,.803,.166)
     if(k){
      stroke(0,0,.803,.153)
@@ -142,7 +135,7 @@ export function foundry(add,link){
    }
    return
   }
-  wallLights(band,3.824,6.096,front?4:3,2)
+  wallLights(band,3.824,6.096,3,1)
   if(front&&i===0){
    // Independently mounted shutter slats with a glazed inspection course.
    for(let k=0;k<8;k++){
@@ -156,20 +149,108 @@ export function foundry(add,link){
     }
     const slat=place(k%2?left:right,0,y,.019,width-.006,.399,.118,'metal',k===0?blue:teal,'skin')
     place(slat,0,y-.152,.098,width-.012,.058,.047,'metal',blue)
-    if(k===0)place(slat,0,y+.058,.098,width-.023,.093,.041,'paint',gold)
+    if(k===2)place(slat,0,y+.056,.098,width-.023,.093,.041,'paint',signal)
     if(k===3)place(slat,-.49,y-.018,.133,.431,.071,.11,'metal',iron)
    }
    for(const s of signs)place(s>0?right:left,s*(width*.5-.053),1.812,.162,.111,3.245,.143,'metal',blue)
+  }else if(lateral&&j===3&&i>0){
+   // Full height punch-through bays. Leave space behind the wall so the
+   // player can climb through a breach, with no hidden backing collider.
+   const wall=place(left,0,1.818,0,width,3.267,.202,'concrete',creamTile,'skin')
+   link(wall,right);link(wall,base(v,u))
   }else{
-   const high=front?1.011:lateral?1.41:2.062
+   const high=front?1.011:lateral?.489:i===1?2.062:.49
    const skirt=place(left,0,(.183+high)/2,0,width,high-.183,.116,'brick',rust,'skin')
    // Wall infill sits on the slab and has ties on both jambs.
    link(skirt,right);link(skirt,lateral?base(v,u):base(u,v))
    const sill=place(skirt,0,high+.059,.008,width-.009,.118,.279,'concrete',concrete)
-   wallLights(sill,high+.125,3.454,3,front?2:1)
+   wallLights(sill,high+.125,3.454,3,1)
   }
  }
  for(const j of [0,3])for(let i=0;i<3;i++){bay(j,i);bay(j,i,true)}
+ // Quayside overhang. A cantilever at each tiled pier seats two independent
+ // cassettes. Taking out both end seats releases that bay, together with
+ // its lights, drip flashing and individually attached cedar soffit boards.
+ const frontArms=X.map((x,i)=>{
+  const arm=metal(posts[3][i],x,3.583,5.57,.234,.426,2.10,iron,'frame')
+  metal(arm,x,3.312,4.827,.184,.146,.86,teal,'trim',0,.829)
+  return arm
+ })
+ for(let i=0;i<3;i++){
+  const x=(X[i]+X[i+1])/2,w=X[i+1]-X[i]
+  const cassette=(z,depth,material,color,h,y)=>bind(
+   put(frontArms[i],x,y,z,w-.239,h,depth,material,color,'roof'),frontArms[i+1])
+  const tray=cassette(5.055,1.051,'concrete',concrete,.312,3.648)
+  const rim=cassette(6.103,1.026,'concrete',concrete,.312,3.648)
+  const lip=put(rim,x,3.559,6.724,w-.008,.473,.194,'concrete',concrete,'skin')
+  metal(lip,x,3.476,6.839,w-.013,.082,.032,signal)
+  metal(lip,x,3.335,6.84,w-.01,.061,.035,iron)
+  metal(lip,x,3.818,6.728,w-.014,.037,.226,ash)
+  if(i!==1){
+   const side=i===0?-1:1
+   const cap=put(frontArms[i?3:0],6.467*side,3.559,5.57,.189,.473,2.101,'concrete',concrete)
+   metal(cap,side*6.581,3.477,5.57,.032,.082,2.102,signal)
+  }
+  for(let row=0;row<2;row++){
+   const seat=row?rim:tray
+   for(let k=0;k<8;k++){
+    const z=4.599+row*1.056+k*.128
+    if(!row&&k===5){
+     const light=metal(seat,x,3.431,z,w-.243,.12,.112,iron)
+     put(light,x,3.357,z,2.674,.025,.087,'paint',0xfffddd)
+    }else put(seat,x,3.418,z,w-.246,.143,.11,'wood',cedar[(k+row+i)%4])
+   }
+  }
+ }
+ // Interior acoustic baffles with a daylight slot under the roof lantern.
+ // Sections stop at the portal frames so no slat spans a structural seam.
+ for(let j=0;j<3;j++)for(const i of [0,2]){
+  const x=(X[i]+X[i+1])/2,w=X[i+1]-X[i]
+  const supports=signs.map(s=>bind(metal(headers[j][i],x+s*1.455,6.379,Z[j]+1.8,.083,.104,3.146,iron),
+   headers[j+1][i]))
+  for(let k=0;k<15;k++){
+   const z=Z[j]+.336+k*.209
+   const strip=put(supports[0],x,6.216,z,w-.474,.218,.153,'wood',cedar[(k+i*2+j)%4])
+   link(strip,supports[1])
+  }
+ }
+ // Timber benches have individual seat boards fastened to a pair of feet.
+ // Keep the middle of the entrance clear all the way to the back wall.
+ function bench(x,z,y){
+  const feet=signs.map(side=>{
+   const dx=x+side*.752
+   const foot=metal(base(dx,z),dx,y+.038,z,.157,.076,.557,iron,'prop')
+   const upright=metal(foot,dx,y+.202,z,.105,.252,.12,teal,'prop')
+   return metal(upright,dx,y+.366,z,.095,.076,.531,iron,'prop')
+  })
+  for(let i=0;i<5;i++){
+   const board=put(feet[0],x,y+.435,z+.111*(i-2),2.094,.061,.102,'wood',cedar[(i+1)%4],'prop')
+   link(board,feet[1])
+   for(const s of signs)metal(board,x+s*.752,y+.47,z+.111*(i-2),.027,.008,.027,ash)
+  }
+ }
+ bench(4.2,5.159,.012)
+ bench(-3.178,-4.455,.18)
+ function planter(x,z,y,index){
+  const tub=put(base(x,z),x,y+.203,z,.483,.406,.483,'concrete',0x656358,'prop')
+  metal(tub,x,y+.439,z,.512,.062,.512,iron)
+  const soil=put(tub,x,y+.472,z,.438,.012,.438,'wood',0x493623)
+  const foliage=[0x578432,0x477734,0x2e5928,0x77a93a,0x315724]
+  for(let j=-3;j<=3;j++)for(let k=0;k<2;k++){
+   if(!j&&k)continue
+   const tilt=.34*j+.061*index,h=.875-Math.abs(j)*.071+.065*Math.sin(k+j+index)
+   const dx=Math.sin(tilt)*h*.5,dy=Math.cos(tilt)*h*.5
+   const m=foliage[(j+5+index+2*k)%5]
+   const lx=x+(k?j*.031:dx),lz=z+(k?dx:j*.033)
+   const leaf=put(soil,lx,y+.477+dy,lz,k?.101:.03,h,k?.03:.097,'leaf',m,'prop',k?0:-tilt,k?tilt:0)
+   const a=tilt*1.45
+   if(Math.abs(j)>1)put(leaf,lx+(k?0:dx+.084*Math.sin(a)),y+.477+2*dy+.084*Math.cos(a),lz+(k?dx+.084*Math.sin(a):0),
+    k?.076:.026,.168,k?.026:.076,'leaf',m,'prop',k?0:-a,k?a:0)
+  }
+ }
+ planter(5.679,5.139,.016,0)
+ planter(-1.567,3.131,.18,1)
+ planter(-5.39,-4.661,.18,2)
  // West ramp up to the back gallery. Flush treads share the slope so the
  // player capsule doesn't snag. The lower landing remains open on both sides.
  const slope=Math.atan2(3.30,6.4),run=Math.hypot(3.30,6.4)
@@ -258,8 +339,8 @@ export function foundry(add,link){
  }
  // A freestanding rack of spares. Each tote rests on one shelf, and the
  // steel shelves stay up until their uprights are pulled away.
- for(let j=0;j<2;j++){
-  const z=-2.391+j*3.172,legs=[]
+ {
+  const z=-2.662,legs=[]
   for(const s of signs)for(const d of signs){
    const x=4.965+s*.513,at=z+d*1.418
    legs.push(metal(base(x,at),x,1.508,at,.086,2.656,.082,teal,'prop'))
@@ -270,8 +351,8 @@ export function foundry(add,link){
    for(const l of legs.slice(1))link(deck,l)
    metal(deck,4.397,y,z,.063,.148,2.78,orange)
    for(let b=0;b<4;b++){
-    const h=.36+.061*((t+2*b+j)%4),at=z+(b-1.5)*.666
-    const box=put(deck,4.929,y+.045+h*.5,at,.854,h,.611,b%2?'wood':'paint',[0xd1a576,gold,0xa64a30,blue][(b+j+t)%4],'prop')
+    const h=.36+.061*((t+2*b)%4),at=z+(b-1.5)*.666
+    const box=put(deck,4.929,y+.045+h*.5,at,.854,h,.611,b%2?'wood':'paint',[0xd1a576,gold,0xa64a30,blue][(b+t)%4],'prop')
     metal(box,4.479,y+.052+h*.63,at,.052,.076,.179,iron)
    }
   }

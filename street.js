@@ -1,3 +1,4 @@
+import {waterfront} from './waterfront.js'
 import * as T from './three.module.js';
 
 import {districts,streets} from './layout.js';
@@ -51,10 +52,10 @@ export function buildStreet(scene, solid) {
       uniform sampler2D cloud;
       uniform vec3 horizon;
       void main(){
-        vec3 d=normalize(dir),sun=normalize(vec3(-38.,42.,31.));
+        vec3 d=normalize(dir),sun=normalize(vec3(-17.,33.,-51.));
         float h=max(0.,d.y),mu=clamp(dot(d,sun),0.,1.);
-        float air=smoothstep(.0,.34,h);
-        vec3 skyBlue=mix(vec3(.095,.398,.756),vec3(.025,.147,.435),smoothstep(.16,.94,h));
+        float air=smoothstep(.0,.43,h);
+        vec3 skyBlue=mix(vec3(.084,.202,.396),vec3(.022,.081,.217),smoothstep(.16,.94,h));
         vec3 sky=mix(horizon,skyBlue,pow(air,.46));
         sky+=vec3(.31,.185,.07)*pow(mu,8.0)*(.4+.6*air);
         // Project toward two shallow domes to compress clouds at the skyline.
@@ -66,12 +67,12 @@ export function buildStreet(scene, solid) {
         float shade=texture2D(cloud,uv+sun.xz*.033).r;
         float fleck=texture2D(cloud,uv*3.71+.348).r;
         float density=body+.14*(fleck-.5);
-        float cover=smoothstep(.523,.622,density)*smoothstep(.038,.27,h);
+        float cover=smoothstep(.499,.614,density)*smoothstep(.038,.27,h);
         // Warm light catches the thin rim. The side facing away from
         // the sun stays cool and darker than the upper, illuminated lobes.
         float rim=1.-smoothstep(.548,.664,density);
         float light=smoothstep(-.093,.132,body-shade+.38*(density-.57)+.12*(fleck-.5));
-        vec3 puff=mix(vec3(.365,.483,.627),vec3(.979,.939,.862),light);
+        vec3 puff=mix(vec3(.248,.288,.366),vec3(.949,.862,.759),light);
         puff=mix(puff,vec3(1.,.953,.842),rim*(.23+.7*mu*mu));
         vec3 rgb=mix(sky,puff,.97*cover);
         float chord=length(d-sun);
@@ -323,13 +324,15 @@ export function buildStreet(scene, solid) {
       mark(x+23.8*s,z,.12,3.34,chalk);
     }
   }
-  // A belt of parkland beyond the outer ring road.
+  waterfront(scene,cloudMap);
+  // Keep the north shore clear without changing the city seed.
   for(const s of [-1,1]){
-    patch(turf,lawn,0,-12+s*226,506,164,63,20);
+    if(s>0)patch(turf,lawn,0,-12+s*226,506,164,63,20);
     patch(turf,lawn,203.5*s,-12,99,288,12,36);
     for(let k=-7;k<=7;k++){
       const x=k*25+rand(-6,6),scale=rand(17,32);
-      add('ridges',hill,x,-9,-12+s*rand(175,202),scale*1.6,rand(18,43),scale,pick([0x648671,0x71906c,0x74927e]),0,worldMat,false);
+      const farZ=-12+s*rand(175,202),peak=rand(18,43),hue=pick([0x648671,0x71906c,0x74927e]);
+      if(s>0)add('ridges',hill,x,-9,farZ,scale*1.6,peak,scale,hue,0,worldMat,false);
       add('ridges',hill,s*rand(185,214),-9,x-12,scale,rand(17,39),scale*1.6,pick([0x648671,0x71906c,0x74927e]),0,worldMat,false);
     }
   }
@@ -545,7 +548,7 @@ export function buildStreet(scene, solid) {
         add('grass',tuft,x+f*u,.004,z+f*v,h*.75,h,h,pick([0x81a641,0x7a993e,0xafb94e,0x588036]),rand(0,6.28),grassMat,false);
       }
     }else{
-      const industrial=['warehouse','foundry','gantry'].includes(kind);
+      const industrial=['warehouse','foundry','gantry','pier'].includes(kind);
       patch(industrial?road:concrete,industrial?0x928f90:0xd6d4cf,mid,z,width,20,industrial?2:9,industrial?2.5:11);
       if(industrial){
         for(let k=0;k<9;k++)mark(x+f*(1+k*.56),z+f*7.65,.26,1.06,gold);

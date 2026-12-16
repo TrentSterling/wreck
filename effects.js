@@ -39,7 +39,35 @@ function cloudTexture(){
   return t;
 }
 
-function billboards(scene,tex,capacity,additive,camera) {
+// Read the existing directional shadow at the four corners of a plume or
+// once per flying chip vertex. No depth pass or per-fragment PCF required.
+const dustLight=`
+  uniform highp sampler2DShadow sunDepth;
+  uniform mat4 lightFromWorld;
+  uniform vec3 sunDir;
+  uniform bool hasSun;
+  float sunAt(vec3 p) {
+    if(!hasSun)return .76;
+    vec3 q=(lightFromWorld*vec4(p,1.)).xyz;
+    vec2 edge=smoothstep(vec2(0.),vec2(.055),min(q.xy,1.-q.xy));
+    return mix(.7,texture(sunDepth,vec3(q.xy,q.z-.00035)),edge.x*edge.y);
+  }`;
+
+function lighting(scene){
+  const sun=scene.children.find(o=>o.isDirectionalLight&&o.castShadow);
+  const sunDir={value:new T.Vector3(-.65,1,.64).normalize()};
+  const uniforms={sunDepth:{value:null},hasSun:{value:false},
+    lightFromWorld:{value:sun?.shadow.matrix||new T.Matrix4()},sunDir};
+  function sync(renderer){
+    const depth=renderer.shadowMap.enabled&&sun?.shadow.map?.depthTexture;
+    uniforms.hasSun.value=!!depth&&depth.compareFunction!=null;
+    uniforms.sunDepth.value=uniforms.hasSun.value?depth:null;
+    if(sun)sunDir.value.subVectors(sun.position,sun.target.position).normalize();
+  }
+  return {uniforms,sync};
+}
+
+function billboards(scene,tex,capacity,additive,camera,light) {
   const quad=new T.PlaneGeometry(1,1);
   const geo=new T.InstancedBufferGeometry();
   geo.index=quad.index; geo.setAttribute('position',quad.attributes.position);geo.setAttribute('uv',quad.attributes.uv);
@@ -50,8 +78,9 @@ function billboards(scene,tex,capacity,additive,camera) {
   const center=attr('centerSize'), tint=attr('tintOpacity'), shape=attr('shape');
   let mesh=new T.Mesh(geo,new T.ShaderMaterial({
     transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending,
-    uniforms:{cloud:{value:tex}},
+    uniforms:{cloud:{value:tex},...light.uniforms},
     vertexShader:`
+      ${additive?'':dustLight}
       attribute vec4 centerSize, tintOpacity, shape;
       varying vec4 sampleUV;
       varying vec4 colorA;
@@ -67,7 +96,13 @@ function billboards(scene,tex,capacity,additive,camera) {
         // Prevent large billboards engulfing the lens on close-up strikes.
         colorA.a*=1.-smoothstep(.18,1.2,centerSize.w/max(.25,depth))*.79;
         if(colorA.a<.004){gl_Position=vec4(2.,2.,2.,1.);return;}
-        ${additive?'':'colorA.rgb*=.81+.34*position.y*c+.34*position.x*s;'}
+        ${additive?'':`
+        vec3 sunEye=mat3(viewMatrix)*sunDir;
+        vec2 corner=mat2(c,s,-s,c)*position.xy;
+        vec3 worldOffset=vec3(corner*centerSize.w,0.)*mat3(viewMatrix);
+        float lit=sunAt(centerSize.xyz+worldOffset*.83);
+        float rim=.86+.58*dot(corner,sunEye.xy)+.25*max(0.,-sunEye.z);
+        colorA.rgb*=mix(vec3(.255,.245,.236),vec3(1.16,1.06,.93),lit)*rim;`}
         gl_Position=projectionMatrix*v;
       }`,
     fragmentShader:`
@@ -85,13 +120,14 @@ function billboards(scene,tex,capacity,additive,camera) {
         vec2 grit=texture2D(cloud,hot).ba;
         float grain=grit.x+.63*grit.y+.41*field.b;
         float density=smoothstep(.91+ .26*t,1.41,grain);
-        float fade=field.r*(.18+1.05*density)*colorA.a;
-        vec3 tint=colorA.rgb*(.72+.55*grit.y+.45*field.b-.24*field.r);
-        gl_FragColor=vec4(tint,min(.48,fade));`}
+        float fade=field.r*(.19+1.05*density)*colorA.a;
+        vec3 tint=colorA.rgb*(.59+.79*grit.y+.53*field.b-.32*field.r);
+        gl_FragColor=vec4(tint,min(.53,fade));`}
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
   }));
+  if(!additive)mesh.onBeforeRender=light.sync;
   scene.add(mesh);mesh.renderOrder=additive?5:4;mesh.frustumCulled=false;mesh.visible=false;
   // Bound overdraw, especially when standing inside a collapse. The
   // screen-space footprint matters far more than the number of puffs.
@@ -136,7 +172,7 @@ function billboards(scene,tex,capacity,additive,camera) {
 
 function sound(camera){
   let ctx,bus,noise,clatter,limiter,materialSound,muted=false,nextBird=0;
-  const rand=stream(3668), direction=new T.Vector3(),right=new T.Vector3();
+  const rand=stream(3668), direction=new T.Vector3(),right=new T.Vector3(),forward=new T.Vector3();
   let later=0,hitLater=0,clatterLater=0;
   function unlock(){
     try {
@@ -178,18 +214,22 @@ function sound(camera){
     if(bus)bus.gain.setTargetAtTime(v?0:.74,ctx.currentTime,.03);
   }
   function event(point,level=1,pan=0){
+    let travel=0,cutoff=20000
     if(point){
       direction.subVectors(point,camera.position);
       const d=direction.length();
+      travel=Math.max(0,d-3)*.0029;
       level*=Math.min(1,6/(4+.42*d));
       right.set(1,0,0).applyQuaternion(camera.quaternion);
-      pan=.82*direction.normalize().dot(right);
+      forward.set(0,0,-1).applyQuaternion(camera.quaternion);
+      pan=.88*direction.normalize().dot(right);
+      cutoff=15000/(1+.047*d+2.3*Math.max(0,-direction.dot(forward)));
     }
     const mix=ctx.createGain();mix.gain.value=level;
     if(ctx.createStereoPanner){
       const lr=ctx.createStereoPanner();lr.pan.value=pan;mix.connect(lr).connect(limiter);
     }else mix.connect(limiter);
-    const time=ctx.currentTime;
+    const time=ctx.currentTime+travel;
     return function layer(kind,f0,f1,volume,duration,start=0,attack=.002,Q=.75){
       const t=time+start,env=ctx.createGain();let node,osc=kind==='sine'||kind==='triangle',freq;
       if(osc) {
@@ -200,7 +240,8 @@ function sound(camera){
         if(kind==='rubble')node.playbackRate.value=rand(.84,1.22);
         freq=filt.frequency;node.connect(filt).connect(env);
       }
-      freq.setValueAtTime(f0,t);freq.exponentialRampToValueAtTime(f1,t+duration*.85);
+      freq.setValueAtTime(osc?f0:Math.min(f0,cutoff),t);
+      freq.exponentialRampToValueAtTime(osc?f1:Math.min(f1,cutoff),t+duration*.85);
       env.gain.setValueAtTime(0,t);env.gain.linearRampToValueAtTime(volume,t+attack);
       env.gain.exponentialRampToValueAtTime(.0001,t+duration);env.connect(mix);
       if(osc)node.start(t);else node.start(t,kind==='rubble'?0:rand(0,1));
@@ -286,9 +327,12 @@ function sound(camera){
     if(!ready()||ctx.currentTime<nextRumble)return;
     nextRumble=ctx.currentTime+.21;
     const play=event(p,.18+.76*power);
-    play('lowpass',380,78,1.65,1.46,.018,.056);
-    play('sine',83,34,.35,.72,.03,.015);
-    play('rubble',4100,1400,.73,1.45,.016,.061);
+    const after=rand(.126,.28),pitch=rand(.85,1.12);
+    play('lowpass',730,89,1.72,1.46,.018,.044);
+    play('sine',103*pitch,34,.39,.72,.021,.015);
+    play('rubble',4100,1400,.7,1.45,.016,.061);
+    play('triangle',89*pitch,41,.19*power,.66,after,.021);
+    play('lowpass',510,98,1.21*power,1.05,after,.038);
   }
   function whoosh(p,power){
     if(!ready())return;
@@ -404,7 +448,7 @@ function sound(camera){
 // The heavy, interactive pieces live in Rapier. This pool is for secondary
 // splinters, stone spall, glass, flakes and luminous streaks. The CPU writes a
 // spawn record only once, and changes just a clock while the debris is flying.
-function chipPool(scene,tex){
+function chipPool(scene,tex,light){
   const capacity=3072,stride=16,geometry=new T.InstancedBufferGeometry();
   // Surface derivatives provide flat normals, so all twelve triangles can
   // share eight vertices and reuse the same ballistic transform calculations.
@@ -423,15 +467,16 @@ function chipPool(scene,tex){
     geometry.setAttribute(k,new T.InterleavedBufferAttribute(buffer,4,4*i));
   const clock={value:0},sky={value:new T.Color(0xc7dff1)},fog={value:.012};
   const mat=new T.ShaderMaterial({
-    side:T.DoubleSide,uniforms:{clock,cloud:{value:tex},sky,fogDensity:fog},
+    side:T.DoubleSide,uniforms:{clock,cloud:{value:tex},sky,fogDensity:fog,...light.uniforms},
     vertexShader:`
+      ${dustLight}
       attribute vec3 stone,flake;
       attribute vec4 birth,forceLife,extent,dye;
       uniform float clock;
       varying vec3 world;
       varying vec3 tone;
       varying vec3 coords;
-      varying float kind;
+      varying float kind,sunlit;
       mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
       void main(){
         float age=clock-birth.w,life=forceLife.w;
@@ -444,7 +489,7 @@ function chipPool(scene,tex){
         float above=max(0.,birth.y-floorY);
         float speed=sqrt(v.y*v.y+24.*above);
         float fall=(v.y+speed)/12.;
-        bool filament=kind>4.5;
+        bool filament=kind>4.5&&kind<5.5;
         bool glowing=kind>3.5&&kind<4.5;
         float arc=speed*(filament?.012:.028+.024*seed);
         float rebound=clamp(age-fall,0.,arc),b2=clamp(age-fall-arc,0.,arc*.27);
@@ -496,27 +541,35 @@ function chipPool(scene,tex){
           tone*=.74+.26*smoothstep(0.,.47,p.y);
         }
         world=p+d;
+        sunlit=glowing?1.:sunAt(p);
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader:`
       varying vec3 world;
       varying vec3 tone;
       varying vec3 coords;
-      varying float kind;
+      varying float kind,sunlit;
       uniform sampler2D cloud;
-      uniform vec3 sky;
+      uniform vec3 sky,sunDir;
       uniform float fogDensity;
       void main(){
         vec3 n=normalize(cross(dFdx(world),dFdy(world)));
-        vec3 light=normalize(vec3(-.65,1.,.64));
+        vec3 light=sunDir;
         vec3 view=normalize(cameraPosition-world);
         vec2 uv=coords.xz+coords.y*vec2(.32,.73);
-        vec2 fields=texture2D(cloud,uv*((kind<.5||kind>4.5)?vec2(.29,3.1):vec2(1.3))+.5).ba;
+        vec2 fields=texture2D(cloud,uv*((kind<.5||kind>4.5&&kind<5.5)?vec2(.24,4.1):vec2(1.3))+.5).ba;
         float grain=fields.x+.37*(fields.y-.5);
         float diffuse=max(dot(n,light),0.);
-        vec3 c=tone*(.4+.15*n.y+.71*diffuse)*(.63+.64*grain);
+        vec3 c=tone*(.26+.13*n.y+.95*diffuse*sunlit)*(.43+.91*grain);
         if(kind>2.5&&kind<3.5)c+=vec3(.66,.89,1.)*(.23*pow(1.-abs(dot(n,view)),3.)+
-          1.7*pow(max(0.,dot(view,reflect(-light,n))),19.));
+          1.9*sunlit*pow(max(0.,dot(view,reflect(-light,n))),19.));
+        if(kind>5.5){
+          vec3 ref=reflect(-view,n);
+          float edge=pow(max(0.,1.-abs(dot(n,view))),3.);
+          float flash=pow(max(0.,dot(ref,light)),39.)*sunlit;
+          c=mix(.12*tone,sky,.1+.56*smoothstep(.04,.82,ref.y));
+          c+=vec3(.81,.95,1.)*(edge*(.39+.74*sunlit)+flash*6.);
+        }
         if(kind>3.5&&kind<4.5)c=tone;
         float f=length(cameraPosition-world)*fogDensity;
         gl_FragColor=vec4(mix(c,sky,1.-exp(-f*f)),1.);
@@ -525,6 +578,7 @@ function chipPool(scene,tex){
       }`
   });
   const mesh=new T.Mesh(geometry,mat);
+  mesh.onBeforeRender=light.sync;
   mesh.frustumCulled=false;mesh.visible=false;geometry.instanceCount=0;scene.add(mesh);
   let next=0,pending=0,last=0;
   function add(x,y,z,vx,vy,vz,sx,sy,sz,kind,tint,seed,life,delay){
@@ -566,34 +620,108 @@ function chipPool(scene,tex){
 export function makeFX(scene,camera) {
   const rand=stream(4531),audio=sound(camera),tex=cloudTexture();
   const MAX_CLOUDS=224;
-  const smoke=billboards(scene,tex,MAX_CLOUDS,false,camera),flames=billboards(scene,tex,MAX_CLOUDS,true,camera);
+  const light=lighting(scene);
+  const smoke=billboards(scene,tex,MAX_CLOUDS,false,camera,light),flames=billboards(scene,tex,MAX_CLOUDS,true,camera,light);
   const clouds=Array.from({length:MAX_CLOUDS},()=>({tint:new T.Color(),life:0}));
-  const chips=chipPool(scene,tex),tint=new T.Color();
+  const chips=chipPool(scene,tex,light),tint=new T.Color();
   const flash=new T.PointLight(0xff9137,0,12,1.6);
   // Keep light count constant to avoid a shader recompile on the first blast.
   scene.add(flash);
   let ci=0,untilImpact=0,untilTrail=0,cloudTime=0,hitBudget=10,gibBudget=14;
   let plumeBudget=46,chipBudget=1080,releaseBudget=28;
-  const wind=new T.Vector3()
+  const wind=new T.Vector3(),burstOrigin=new T.Vector3()
+  let burstTime=0
+  const normal=new T.Vector3(),tangent=new T.Vector3(),across=new T.Vector3(),jet=new T.Vector3()
+  const local=new T.Vector3(),toEye=new T.Vector3(),inverse=new T.Matrix4()
+  // Only a direct contact has a known struck face. Back-project the contact
+  // into the current oriented member, including a moving compound's rotation.
+  // Existing fracture meshes are authored in metres rather than unit space.
+  function orient(pos,item){
+    toEye.subVectors(camera.position,pos).normalize()
+    if(!toEye.lengthSq())toEye.set(0,1,0)
+    normal.copy(toEye)
+    if(item?.current?.isMatrix4&&item.p){
+      local.copy(pos).applyMatrix4(inverse.copy(item.current).invert())
+      const {w,h,d}=item.p
+      if(!item.shard||item.p.clay)local.set(local.x*w,local.y*h,local.z*d)
+      let face=0,best=Math.abs(Math.abs(local.x)-w*.5)
+      const y=Math.abs(Math.abs(local.y)-h*.5),z=Math.abs(Math.abs(local.z)-d*.5)
+      if(y<best){best=y;face=1}
+      if(z<best){best=z;face=2}
+      if(best<.22){
+        normal.set(0,0,0).setComponent(face,1).transformDirection(item.current)
+        if(normal.dot(toEye)<0)normal.negate()
+        if(!normal.lengthSq())normal.copy(toEye)
+      }
+    }
+    basis()
+  }
+  function basis(){
+    if(Math.abs(normal.y)<.97)tangent.set(0,1,0)
+    else tangent.set(0,0,1)
+    tangent.cross(normal).normalize()
+    across.crossVectors(normal,tangent)
+  }
+  function fromBurst(pos){
+    if(burstTime<=0)return false
+    const d=pos.distanceToSquared(burstOrigin)
+    if(d<.008||d>25)return false
+    normal.subVectors(pos,burstOrigin).normalize()
+    basis()
+    return true
+  }
+  function spray(angle,spread){
+    return jet.copy(normal).addScaledVector(tangent,spread*Math.cos(angle))
+      .addScaledVector(across,spread*Math.sin(angle)).normalize()
+  }
   const dustColor={wood:0xe1bc8c,paint:0xd9c4a5,siding:0xe1cfb1,roof:0x97887e,
     concrete:0xd7d1c8,brick:0xc08e73,plaster:0xebe4d6,fabric:0xa19787}
-  function pressure(p,m,power,scale,amount,frontal=false){
+  // A brief spray peels off in the strike plane, heavy powder follows it
+  // down the face, and only the fine suspended fraction catches the wind.
+  function contactDust(p,m,power,heading){
+    if(!dustColor[m]||camera.position.distanceToSquared(p)>44*44)return
+    const hard=m==='concrete'||m==='brick'||m==='plaster'
+    const size=(hard?1:.71)*(.57+.43*power)
+    const count=Math.min(plumeBudget,hard?8:5)
+    plumeBudget-=count
+    for(let i=0;i<count;i++){
+      const fast=i<3,falling=!fast&&i%2===1
+      const dir=spray(heading+i*2.094+rand(-.49,.49),fast?rand(.83,1.92):rand(.22,1.11))
+      const speed=(fast?rand(3.3,5.2):rand(.57,1.32))*size
+      const life=fast?rand(.35,.69):falling?rand(1.36,1.85):rand(2.4,3.43)
+      const radius=(fast?rand(.41,.71):falling?rand(.77,1.07):rand(1.05,1.52))*size
+      const pufflet=puff(p,dustColor[m],radius,life,0,(fast?.54:falling?.39:.3)*(hard?1:.72))
+      pufflet.tint.multiplyScalar(rand(.73,1.13))
+      pufflet.x=p.x+normal.x*.07;pufflet.y=Math.max(.046,p.y+normal.y*.07);pufflet.z=p.z+normal.z*.07
+      pufflet.vx=dir.x*speed;pufflet.vz=dir.z*speed
+      pufflet.vy=dir.y*speed+(fast?.12:falling?-.67:.69)
+      pufflet.drag=fast?7.1:falling?1.78:2.65
+      pufflet.drift=fast?0:falling?-.72:.19
+      pufflet.roll=!fast
+      pufflet.ratio=fast?rand(.62,.9):rand(.93,1.41)
+      pufflet.lag=fast?rand(0,.021):rand(.043,.144)
+      cloudTime=Math.max(cloudTime,pufflet.lag+life)
+    }
+  }
+  function pressure(p,m,power,scale,amount){
     if(plumeBudget<=0||!dustColor[m]||camera.position.distanceToSquared(p)>66*66)return
     const hard=m==='concrete'||m==='brick'||m==='plaster'
     const size=scale*(hard?1:.79)*(.51+power*.49)
-    const base=frontal?Math.atan2(camera.position.z-p.z,camera.position.x-p.x):rand(-3.14,3.14)
+    const base=rand(-3.14,3.14)
     const count=Math.min(amount,plumeBudget)
     plumeBudget-=count
     for(let i=0;i<count;i++){
-      const angle=base+(frontal?rand(-1.32,1.32):i*2.4+rand(-.41,.41))
+      const angle=base+i*2.4+rand(-.41,.41)
       const c=Math.cos(angle),s=Math.sin(angle),low=i%3!==2
       const radius=size*rand(.62,1.6),speed=(1.3+size)*rand(.44,1.25)
       const life=rand(1.1,1.88)+(hard?.67:.18)+size*.35
-      const shade=hard&&i%4===1?0xe1d8c5:dustColor[m]
+      const shade=hard&&i%4===1?0xdccbb2:dustColor[m]
       const pufflet=puff(p,shade,radius,life,0,rand(.24,.46)*Math.min(1,.5+power))
       pufflet.roll=true
       pufflet.vx=c*speed;pufflet.vz=s*speed
-      pufflet.vy=low?rand(-.41,.33):rand(.56,1.58)
+      pufflet.vy=low?rand(-.41,.33):rand(.82,2.12)
+      pufflet.drift=low?-.24:.23
+      pufflet.drag=low?1.57:1.28
       pufflet.angle=rand(-.23,.23);pufflet.spin=rand(-.9,.9)
       pufflet.x=p.x+c*.09;pufflet.z=p.z+s*.09
       pufflet.y=Math.max(.04,p.y+(low?rand(-.15,.13):rand(.01,.19)))
@@ -607,30 +735,33 @@ export function makeFX(scene,camera) {
     p.x=pos.x+dx*offset;p.y=pos.y+rand(-.18,.24)*radius;p.z=pos.z+dz*offset;
     p.vx=dx*speed;p.vz=dz*speed;p.vy=speed*rand(-.2,.68)+rand(.08,.5);
     p.angle=a;p.ratio=rand(.72,1.15);p.spin=rand(-1.36,1.36);
-    p.roll=false;p.lag=0;p.seed=rand();p.radius=radius;p.life=p.max=life;p.tint.set(color);p.hot=hot;p.alpha=alpha;
+    p.roll=false;p.lag=0;p.drag=p.drift=null;p.seed=rand();p.radius=radius;p.life=p.max=life;p.tint.set(color);p.hot=hot;p.alpha=alpha;
     cloudTime=Math.max(cloudTime,life);return p;
   }
-  function scatter(pos,mat,color,power,count,force,delay=0,front=false){
+  function scatter(pos,mat,color,power,count,force,delay=0,heading=null){
     const dist=camera.position.distanceToSquared(pos)
     if(dist>84*84||chipBudget<=0)return
     count=Math.min(chipBudget,dist>42*42?Math.ceil(count*.38):count)
     chipBudget-=count
     const timber=mat==='wood'||mat==='paint'||mat==='siding',glass=mat==='glass'
     const hard=mat==='brick'||mat==='concrete',spark=mat==='spark'
-    const heading=front?Math.atan2(camera.position.z-pos.z,camera.position.x-pos.x):rand(-3.14,3.14)
+    const pressureJet=heading===null&&fromBurst(pos)
+    const front=heading!==null||pressureJet
+    if(pressureJet){heading=rand(-3.14,3.14);force*=1.33}
+    if(!front)heading=rand(-3.14,3.14)
     // Several local jets have a clearer source than uniform spherical spray.
     for(let i=0;i<count;i++){
       const sector=i%3-1
-      const a=heading+sector*(front?.76:2.094)+rand(-.55,.55)
+      const a=heading+sector*2.094+rand(-.55,.55)
       const v=force*rand(.2,1)
       const fiber=timber&&i%4===1,fine=fiber||rand()<.47,heavy=!fine&&i%5===0
-      const size=(fine?rand(.012,.042):heavy?rand(.078,.175):rand(.038,.094))*(.48+power*.59)
-      const kind=spark?4:fiber?5:glass||mat==='metal'?3:timber&&rand()>.2?0:hard&&rand()>.18?1:2
+      const size=(fine?rand(.009,.036):heavy?rand(.058,.12):rand(.033,.074))*(.48+power*.59)
+      const kind=spark?4:fiber?5:glass?6:mat==='metal'?3:timber&&rand()>.2?0:hard&&rand()>.18?1:2
       const sx=spark?rand(.11,.64):size*(fiber?rand(4.2,8.1):kind===0?rand(2.8,5.1):rand(1.15,1.96))
       const sy=spark?rand(.007,.02):size*(fiber?.087:kind===0?rand(.13,.38):kind===1?rand(.48,1.04):glass?.095:rand(.13,.46))
       const sz=spark?sy:size*(fiber?.18:kind===0?rand(.19,.54):rand(.58,1.37))
       tint.set(color)
-      if(timber&&i%3!==1)tint.set(i%2?0xe4b479:0xb97740)
+      if(timber&&i%3!==1)tint.set(i%2?0xe4b479:0x79462c)
       if(fiber)tint.set(i%3===1?0xefca91:0xc08a57)
       if(glass)tint.set(i%2?0xd4f2ff:0x75afc2)
       if(hard&&i%4===1)tint.set(mat==='brick'?0xe1b399:0xcfc7ae)
@@ -638,16 +769,18 @@ export function makeFX(scene,camera) {
       tint.multiplyScalar(rand(.59,1.25))
       const life=spark?rand(.18,.58):fine?rand(1.7,4.3):rand(5.7,10.1)
       const kick=heavy?.57:fine?1.16:1
-      const dx=Math.cos(a),dz=Math.sin(a)
-      chips.add(pos.x+dx*.079,pos.y+rand(-.06,.11),pos.z+dz*.079,
-        dx*v*kick,rand(-.29,.76)*force*kick+.72,dz*v*kick,
+      if(front)spray(a,pressureJet?rand(.2,1.15):rand(.48,2.13))
+      else jet.set(Math.cos(a),0,Math.sin(a))
+      const y=front?jet.y*v*kick+.47:rand(-.29,.76)*force*kick+.72
+      chips.add(pos.x+jet.x*.071,pos.y+(front?jet.y*.071:rand(-.06,.11)),pos.z+jet.z*.071,
+        jet.x*v*kick,y,jet.z*v*kick,
         sx,sy,sz,kind,tint,rand(),life,rand(0,delay))
     }
   }
-  function glint(p,power,metal){
+  function glint(p,power,metal,heading=null){
     const flash=puff(p,metal?0xffce90:0xe3f4ff,.34+.47*power,.19,1.2,.82,true)
     flash.ratio=.12
-    if(metal)scatter(p,'spark',0xffbd5d,power,Math.ceil(8+power*19),5+6*power,.076,true)
+    if(metal)scatter(p,'spark',0xffbd5d,power,Math.ceil(8+power*19),5+6*power,.076,heading)
   }
   function gibs(p,m,c,power=.58){
     if(gibBudget<=0||power<.12||camera.position.distanceToSquared(p)>70*70)return
@@ -668,15 +801,18 @@ export function makeFX(scene,camera) {
     if(m==='glass'||m==='metal')glint(p,power,m==='metal')
     else pressure(p,m,power,1.46,3)
   }
-  function hit(p,m,c,power=1){
+  function hit(p,m,c,power=1,item){
     if(hitBudget<=0)return
     hitBudget--
     audio.impact(p,m,power,true)
-    scatter(p,m,c,power,Math.ceil(16+25*power),2+5*power,.064,true)
-    if(m==='glass'||m==='metal')glint(p,power,m==='metal')
-    else pressure(p,m,power,.91,5,true)
+    if(!fromBurst(p))orient(p,item)
+    const heading=rand(-3.14,3.14)
+    scatter(p,m,c,power,Math.ceil(19+31*power),2+5*power,.043,heading)
+    if(m==='glass'||m==='metal')glint(p,power,m==='metal',heading)
+    else contactDust(p,m,power,heading)
   }
   function blast(p){
+    burstOrigin.copy(p);burstTime=.072
     audio.blast(p);
     flash.position.copy(p);flash.intensity=290;
     puff(p,0xffefc7,7.1,.32,.07,3.9,true);
@@ -699,18 +835,28 @@ export function makeFX(scene,camera) {
       if(p.y<4.4)cloud.y=rand(.13,.73);
       cloud.lag=rand(.06,.27);cloudTime=Math.max(cloudTime,cloud.life+cloud.lag);
     }
-    scatter(p,'wood',0x8b674f,1,81,15,.13);
-    scatter(p,'concrete',0x968975,1,93,12,.18);
+    // Release the actual materials through the following fracture events.
+    // Empty-air bursts only throw short-lived incandescent specks.
     scatter(p,'spark',0xffaf48,1,68,19,.052);
   }
+  // Let the opposite end of a falling slab land in the same frame without
+  // turning the many contacts inside a single pile into individual bursts.
+  const lastImpact=new T.Vector3()
+  let extraImpact=true
   function impact(p,m,c,power=.5){
-    if(untilImpact>0||power<.055)return;
-    untilImpact=.041;
+    if(power<.055||camera.position.distanceToSquared(p)>85*85)return
+    if(untilImpact>0){
+      if(!extraImpact||power<.67||lastImpact.distanceToSquared(p)<5)return
+      extraImpact=false
+    }else{
+      untilImpact=.051;extraImpact=true;lastImpact.copy(p)
+    }
     audio.impact(p,m,power,false);
     if(power>.24){
       scatter(p,m,c,power,Math.ceil(16*power),1.2+3.4*power,.04);
       if(m==='metal'&&power>.61)glint(p,power,true)
-      else pressure(p,m,power,1.1,power>.6?3:1);
+      else if(m==='glass')glint(p,power,false)
+      else pressure(p,m,power,power>.65?1.62:1.05,power>.65?5:1);
     }
   }
   // Two nested rings on a short-lived pressure front. Keep the shell open
@@ -758,9 +904,13 @@ export function makeFX(scene,camera) {
     rumbleWait=.085;
     audio.rumble(p,power);audio.breakup(p,m,power);
     if(camera.position.distanceToSquared(p)>75*75)return;
-    for(let i=0;i<4;i++){
-      const dust=puff(p,i%2?0xb9ab99:0xd2c8bc,rand(1.8,3.6),rand(1.6,3.2),rand(1.4,3.8),.27*power);
-      dust.ratio=.64;dust.roll=true;
+    const count=Math.min(4,plumeBudget)
+    plumeBudget-=count
+    for(let i=0;i<count;i++){
+      const dust=puff(p,i%2?0xc0ad9b:0xd6cfc4,rand(1.65,3.34),rand(2.5,4.21),rand(1.1,2.83),.33*power);
+      dust.ratio=rand(.65,1.21);dust.roll=true;
+      dust.lag=rand(.09,.42);dust.drift=.31;dust.vy=rand(.51,1.66)
+      cloudTime=Math.max(cloudTime,dust.life+dust.lag)
     }
     pressure(p,m==='metal'?'concrete':m,power,2.36,7)
     if(m==='metal')glint(p,power,true)
@@ -802,9 +952,9 @@ export function makeFX(scene,camera) {
     for(let p of clouds)p.life=0;
     for(const w of waves){w.t=1;w.shell.visible=w.ring.visible=false;}
     audio.ambient(null,0);
-    creakWait=rumbleWait=0;plumeBudget=46;chipBudget=1080;releaseBudget=28;wind.set(0,0,0);
+    creakWait=rumbleWait=0;plumeBudget=46;chipBudget=1080;releaseBudget=28;hitBudget=10;gibBudget=14;wind.set(0,0,0);
     chips.reset();
-    ci=untilImpact=untilTrail=cloudTime=0;
+    ci=untilImpact=untilTrail=cloudTime=burstTime=0;
     flash.intensity=0;smoke.finish(0);flames.finish(0);
   }
   function update(dt){
@@ -818,7 +968,7 @@ export function makeFX(scene,camera) {
       w.shell.material.uniforms.fade.value=(1-t)**1.44;
       w.ring.material.opacity=.89*(1-t)**1.2;
     }
-    untilImpact-=dt;untilTrail-=dt;
+    untilImpact-=dt;untilTrail-=dt;burstTime-=dt;
     if(flash.intensity>0){
       flash.intensity*=Math.exp(-dt*18);
       if(flash.intensity<2)flash.intensity=0;
@@ -829,17 +979,25 @@ export function makeFX(scene,camera) {
       smoke.begin();flames.begin();
       const scanner=typeof document!=='undefined'&&document.body.classList.contains('scan')
       for(const p of clouds){
-        if(p.lag>0&&(p.lag-=dt)>0)continue;
-        if(p.life<=0||(p.life-=dt)<=0)continue;
+        if(p.life<=0)continue
+        let step=dt
+        if(p.lag>0){
+          p.lag-=dt
+          if(p.lag>0)continue
+          step=-p.lag
+        }
+        if((p.life-=step)<=0)continue;
         let t=1-p.life/p.max;
-        const drag=Math.exp(-dt*(p.hot?3.1:p.roll?1.18:2.5));
+        // Closed-form drag keeps the spray compact even during a long frame.
+        const k=p.drag??(p.hot?3.1:p.roll?1.18:2.5),drag=Math.exp(-step*k)
+        const travel=(1-drag)/k,drift=p.drift??(p.roll?.28:.47)
         const eddy=p.roll?Math.sin(9*t+p.seed*6.28)*.51:0
-        const u=1-Math.exp(-dt*2)
         const gust=wind.z/(1+.005*((p.x-wind.x)**2+(p.z-wind.y)**2))
         const wx=.58-(p.z-wind.y)*gust,wz=(p.x-wind.x)*gust
-        p.x+=(p.vx+wx*t+eddy)*dt;p.y=Math.max(.035,p.y+p.vy*dt);p.z+=(p.vz+wz*t-eddy)*dt
-        p.vx*=drag;p.vz*=drag;p.vy=p.vy*drag+u*(p.roll?.17:.59)
-        if(p.roll)p.ratio+=(.82-p.ratio)*u*.42
+        p.x+=p.vx*travel+(wx*t+eddy)*step;p.z+=p.vz*travel+(wz*t-eddy)*step
+        p.y=Math.max(.035,p.y+(p.vy-drift)*travel+drift*step)
+        p.vx*=drag;p.vz*=drag;p.vy=(p.vy-drift)*drag+drift
+        if(p.roll)p.ratio+=((p.y<.08?.43:.94)-p.ratio)*(1-Math.exp(-step*1.09))
         if(!scanner){
           if(p.hot){if(flames.put(f,p,t))f++}
           else if(smoke.put(n,p,t))n++

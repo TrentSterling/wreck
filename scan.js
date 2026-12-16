@@ -7,7 +7,7 @@ function memberName(p){
  const z=(p.z-site.z)*site.facing
  if(p.shape==='ball')return 'Wrecking ball'
  if(p.shape==='cable')return 'Hoist cable'
- if(['foundry','gantry','shop','warehouse','apartment','tower'].includes(site.kind)){
+ if(['pier','foundry','gantry','shop','warehouse','apartment','tower'].includes(site.kind)){
   if(p.role==='foundation')return 'Foundation'
   if(p.role==='floor')return p.rx||p.rz?'Stair':'Floor slab'
   if(p.role==='roof')return p.rz||p.rx?'Rafter':'Roof deck'
@@ -66,6 +66,8 @@ export function scanner(scene,houses){
    on=enabled;focus=null;target.hidden=true;highlight.visible=false
    document.body.classList.toggle('scan',on)
    grid.visible=on
+   const harbor=scene.getObjectByName('Outer harbor')
+   if(harbor)harbor.visible=!on
    for(const [m,orig,visible] of props){
     m.visible=on?!orig.isShaderMaterial&&!orig.transparent&&!orig.alphaTest:visible
     m.material=on?dark:orig

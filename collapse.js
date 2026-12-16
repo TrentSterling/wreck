@@ -1,4 +1,5 @@
 import {Euler,Quaternion,Vector3} from './three.core.js'
+import {isPanel} from './simulation.js'
 
 const point=p=>new Vector3(p.x,p.y,p.z)
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
@@ -16,6 +17,7 @@ export class Collapse{
   this.lockout=new Uint32Array(sim.base)
   this.creaks=new Int32Array(sim.plan.lots.length).fill(-90)
   this.failures=0;this.impacts=0
+  this.nextPuncture=0
  }
  snapshot(){return {straining:this.s.strain.size,failures:this.failures,impacts:this.impacts}}
  assess(h,kick){
@@ -141,14 +143,20 @@ export class Collapse{
  // Called while Rapier is draining contacts. Queue, don't mutate the world.
  // Reject resting loads using impulse per unit mass. Collapse multiple
  // contact points into one strike, retaining the harder blow.
- impact(id,pt,force,mass){
+ impact(id,pt,force,mass,from,to){
   const s=this.s
   if(!(id>=0&&id<s.base&&mass>1&&force>3000)||s.graph.gone[id]||this.lockout[id]>s.tick)return
   const dv=force/(mass*60),p=s.n[id]
-  if(dv<1.45||p.role==='foundation'||(s.removed.has(id)&&!s.masonry.walls.has(id)))return
+  if(dv<1.45||p.role==='foundation'||(s.removed.has(id)&&!s.masonry.walls.has(id)&&!(s.rims.has(id)&&isPanel(p))))return
   const damage=clamp((Math.min(dv,16)-.95)*Math.sqrt(mass)*.91,0,245)
   if(damage<4||damage<=(this.contacts.get(id)?.damage||0))return
-  if(this.contacts.size<36||this.contacts.has(id))this.contacts.set(id,{id,pt:point(pt||p),damage})
+  if(this.contacts.size>=36&&!this.contacts.has(id))return
+  // A beam often lands on one corner metres away from its center. Read
+  // the actual manifold while both colliders still exist. Mutations wait.
+  if(from&&to)s.world.contactPair(from,to,m=>{
+   if(!pt&&m.numSolverContacts())pt=m.solverContactPoint(0)
+  })
+  this.contacts.set(id,{id,pt:point(pt||from?.translation()||p),damage})
  }
  step(){
   if(!this.contacts.size&&!this.bending.size)return
@@ -169,6 +177,19 @@ export class Collapse{
      dirty.set(p.lot,kick)
      if(bursts-->0)s.emit('hit',pt,p,clamp(damage/90,.4,1))
      continue
+    }
+    // Concentrated impacts can punch through a deck without deleting all
+    // of its remaining material. A heavy overload still takes out the bay.
+    if(cuts>0&&t>=this.nextPuncture&&isPanel(p)&&damage>=Math.max(10,g.capacity[id]*.43)&&
+       damage<g.capacity[id]*1.4&&(s.rims.get(id)?.size||0)<48){
+     const kick={p:pt,force:1.42}
+     const radius=clamp(.15+.024*Math.sqrt(damage),.2,.48)
+     if(s.punch(p,pt,kick,'impact',radius)){
+      this.nextPuncture=t+6;cuts--
+      dirty.set(p.lot,kick)
+      if(bursts-->0)s.emit('hit',pt,p,clamp(damage/90,.5,1))
+      continue
+     }
     }
     g.hp[id]-=damage
     if(g.hp[id]<=0){

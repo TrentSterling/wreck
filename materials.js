@@ -1,4 +1,6 @@
 import * as T from './three.module.js';
+import {firedFinish,lampFinish} from './fired-finish.js';
+import {muralTexture} from './mosaic.js';
 
 // Periodic value noise. All patterns repeat in metres, not once per mesh.
 const fract=x=>x-Math.floor(x), smooth=x=>x*x*(3-2*x);
@@ -75,25 +77,77 @@ function masonryMap(){
   return tile(p,n,1.76,1.28);
 }
 
-// Synthesized glass reflection probe. Distant undulating foliage below a pale sky.
+// One prefiltered harbor panorama shared by panes and flying shards.
+// Direction-only sampling keeps all edges continuous across the six faces.
 function probe(){
-  const faces=[];
+  const faces=[],n=192;
   for(let f=0;f<6;f++){
-    const c=document.createElement('canvas');c.width=c.height=128;
-    const ctx=c.getContext('2d'), img=ctx.createImageData(128,128);
-    for(let i=0;i<128*128;i++){
-      const u=(i%128-63.5)/64,v=((i>>7)-63.5)/64;
-      const [x,y,z]=[[1,-v,-u],[-1,-v,u],[u,1,v],[u,-1,-v],[u,-v,1],[-u,-v,-1]][f];
-      const a=Math.atan2(x,z)/(2*Math.PI),h=y/Math.hypot(x,y,z),t=1-Math.max(h,0);
-      const treeline=.015+noise(a,.1,20,1)**2*.23+noise(a,.2,120,1)*.04;
-      const k=noise(a,h,120,24)*40+noise(a,h,29,9)*38;
-      const rgb=h<-.10?[98,119,106]:h<treeline?[18+k,37+k,37+k*.8]:
-        [56+174*t*t,124+113*t*t,196+45*t*t];
-      img.data.set([...rgb,255],i*4);
+    const c=document.createElement('canvas');c.width=c.height=n;
+    const ctx=c.getContext('2d'),img=ctx.createImageData(n,n),a=img.data;
+    for(let i=0;i<n*n;i++){
+      const u=(i%n+.5)*2/n-1,v=((i/n|0)+.5)*2/n-1;
+      // Three flips the X axis for a cube loaded from six images.
+      const x=-(f===0?1:f===1?-1:f===5?-u:u);
+      const y=f===2?1:f===3?-1:-v;
+      const z=f===0?-u:f===1?u:f===2?v:f===3?-v:f===4?1:-1;
+      const len=Math.sqrt(x*x+y*y+z*z);
+      const turn=fract(Math.atan2(x,z)/(2*Math.PI)),h=y/len;
+      const light=clamp((-17*x+33*y-51*z)/(63.1*len));
+      const distance=1-Math.max(h,0),haze=distance*distance,glare=light**8;
+      const clouds=clamp((noise(turn,h,15,5)*.63+noise(turn,h,71,13)*.25+noise(turn,h,233,62)*.12-.46)*5);
+      const cloud=clouds*(1.-haze);
+      let r=52+158*haze+160*cloud+114*glare;
+      let g=104+122*haze+122*cloud+87*glare;
+      let b=154+86*haze+86*cloud+59*glare;
+      const block=turn*47,k=block|0,zone=hash(k,0),bay=fract(block);
+      const skyline=.031+.18*zone**3+.026*noise(turn,h,10,3);
+      if(h<skyline){
+        const lit=fract(bay*7)>.25&&fract(h*51)>.32;
+        const windows=lit?32+hash(k*7+(bay*7|0),51*h|0)*56:0;
+        const sunward=bay<.29?12:0;
+        const level=45+windows+sunward+25*zone;
+        r=level*.82;g=level;b=level*1.15;
+      }
+      if(h<.014+.041*noise(turn,h,87,32)){
+        const shade=22+noise(turn,h,520,71)*38;
+        r=shade*.68;g=shade;b=shade*.85;
+      }
+      if(h<-.044){
+        const quayside=40+noise(turn,h,32,15)*21+glare*52+(h<-.18?21:0);
+        r=quayside;g=quayside*1.05;b=quayside*1.07;
+      }
+      a[i*4]=Math.min(255,r);a[i*4+1]=Math.min(255,g);a[i*4+2]=Math.min(255,b);a[i*4+3]=255;
     }
     ctx.putImageData(img,0,0);faces.push(c);
   }
   const cube=new T.CubeTexture(faces);cube.colorSpace=T.SRGBColorSpace;cube.needsUpdate=true;return cube;
+}
+
+// A single reflection sample per pixel. Thin edge-on panes and the bevels
+// of glass fragments absorb and reflect more light than the clear centre.
+export function glazing(dirt,seam,cut){
+  return `
+    #ifdef USE_ENVMAP
+      vec3 eyeDir=normalize(vViewPosition);
+      vec3 reflected=reflect(-eyeDir,normal);
+      vec3 direction=transformNormalByInverseViewMatrix(reflected,viewMatrix);
+      vec3 harbor=textureCube(envMap,envMapRotation*direction).rgb;
+      float cosTheta=abs(dot(eyeDir,normal));
+      float grazing=1.-cosTheta;
+      float fresnel=.19+.62*grazing*grazing*grazing;
+      float dustFilm=clamp(${dirt},0.,1.);
+      float fractureEdge=${cut};
+      float rimLight=${seam};
+      float glint=0.;
+      #if NUM_DIR_LIGHTS > 0
+        glint=pow(max(dot(reflected,directionalLights[0].direction),0.),143.);
+      #endif
+      float scatter=.28+.23*rimLight+.51*fractureEdge+.2*dustFilm;
+      diffuseColor.a=min(.98,scatter+fresnel+.47*glint);
+      outgoingLight=(outgoingLight*vec3(.54,.63,.68)*scatter+harbor*vec3(.84,.96,1.)*fresnel)/diffuseColor.a;
+      outgoingLight+=vec3(.21,.49,.63)*fractureEdge+vec3(2.5,2.13,1.8)*glint;
+    #endif
+  `
 }
 // Same number of courses and half-bond offset as the breakable unit layout.
 // Projecting from local minima keeps mortar fixed when the camera moves.
@@ -149,8 +203,10 @@ export function remainingFinish(mats){
  const branch=layers.map((key,i)=>['wood','siding','metal','concrete','plaster','paint','roof'].includes(key)
   ?'if(kind=='+i+'.) {'+finish(key)+'}':'').join('\n')
  return `
+ ${firedFinish}
  uniform sampler2D weatherAtlas;
- vec3 oldSurface(vec3 base,float kind,float texel,vec3 at){
+ vec3 oldSurface(vec3 base,float kind,float texel,vec3 at,vec2 coatingUV,vec3 tint){
+  vec3 vWeather=at;
   vec4 sampledDiffuseColor=vec4(texel);
   vec4 diffuseColor=vec4(base,1.);
   vec4 wear=texture2D(weatherAtlas,at.xy);
@@ -183,6 +239,7 @@ function finish(name){
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.073,.024)*(.41+.69*wear.r),oxide*.86);
     `;
     case 'concrete':case 'brick':case 'plaster':return `
+      ${name==='concrete'?'diffuseColor.rgb=firedSurface(diffuseColor.rgb,tint,coatingUV,vWeather.z,sampledDiffuseColor.r,wear);':''}
       diffuseColor.rgb+=vec3(.18,.16,.123)*salt*(.33+groundDirt);
       diffuseColor.rgb*=1.-vec3(.18,.071,.24)*groundDirt*wear.b;
     `;
@@ -238,7 +295,10 @@ function surface(name,map,stains,options={}){
   const weather=!unit&&name!=='fabric'&&name!=='leaf';
   mat.weatherMap=weather?stains:null
   const millimetres=({brick:7,clay:3,plaster:12,roof:7,concrete:14,glass:9,siding:5,paint:5})[name]||6;
+  const stone=name==='concrete',paint=name==='paint';
+  if(stone)mat.muralAtlas=muralTexture();
   mat.onBeforeCompile=shader=>{
+    if(stone)finishUniforms(shader,{concrete:mat});
     const varying='varying vec4 vEdgeMetres;\n'+(masonry?'varying float vAligned;\n#ifdef COURSE_UNIT\n varying float vSection;\n#endif\n':'')+
       (weather?'varying vec3 vWeather;\n':'')+(wood?'varying vec2 vPlank;\n':'');
     if(weather)shader.uniforms.weatherAtlas={value:stains};
@@ -285,9 +345,16 @@ function surface(name,map,stains,options={}){
     `);
     // Thin bevels integrate over the pixel footprint to avoid sparkling in
     // motion. Variation in the chip band breaks up perfectly square borders.
-    shader.fragmentShader=varying+(wood?floorShader:'')+(weather?'uniform sampler2D weatherAtlas;\n':'')+
+    shader.fragmentShader=varying+(stone?firedFinish:'')+(wood?floorShader:'')+(weather?'uniform sampler2D weatherAtlas;\n':'')+
       shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
+      ${stone||paint?`
+        vec3 tint=diffuse;
+        #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+          tint*=vColor.rgb;
+        #endif
+        ${stone?'vec2 coatingUV=vMapUv;':lampFinish}
+      `:''}
       ${wood?'if(vPlank.x>=0.) {diffuseColor.rgb=plankFinish(diffuseColor.rgb,vPlank);} else {':''}
       ${masonry?'diffuseColor.rgb=mix(vec3(.56,.5,.413)*bond.x,diffuseColor.rgb,bond.y);':''}
       vec2 px=max(vec2(.0001),fwidth(vEdgeMetres.xy));
@@ -323,6 +390,19 @@ function surface(name,map,stains,options={}){
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.27,.225,.181),.58*traces);
       `:''}
       ${wood?'}':''}
+    `);
+    if(name==='glass')shader.fragmentShader=shader.fragmentShader.replace('#include <envmap_fragment>',glazing('trickle+.12*wear.a','seam','0.'));
+    // Derive a bounded surface gradient from already-filtered albedo.
+    // It needs no extra taps and falls away naturally at distance.
+    const mm=({concrete:3.1,brick:2.9,clay:1.6,metal:.7,wood:1.2,paint:.65,siding:1.2,plaster:1.8})[name];
+    if(mm)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      float heightField=${masonry?'bond.x+.58*bond.y':'sampledDiffuseColor.r'}*${mm*.001}${stone?'+relief':''};
+      vec3 dX=-dFdx(vViewPosition),dY=-dFdy(vViewPosition);
+      vec3 cX=cross(dY,normal),cY=cross(normal,dX);
+      float area=dot(dX,cX);
+      vec3 gradient=(dFdx(heightField)*cX+dFdy(heightField)*cY)*sign(area)/max(.00000001,abs(area));
+      normal=normalize(normal-clamp(gradient,-.34,.34));
     `);
   };
   return mat;
@@ -395,4 +475,15 @@ export function materials(){
     fabric:build('fabric',fabric),plaster:build('plaster',plaster),
     leaf:build('leaf',concrete,{specular:0x0d0d0d})
   };
+}
+
+export function finishUniforms(shader,mats){
+  shader.uniforms.muralAtlas={value:mats.concrete?.muralAtlas??null};
+  // Keep the same specular lobe as a column changes from an instance
+  // to a dented mesh, then to disjoint sections in the shard buffer.
+  shader.fragmentShader=shader.fragmentShader.replace('#include <lights_phong_fragment>',`
+    #include <lights_phong_fragment>
+    material.specularColor+=glazeLevel*vec3(.18,.19,.2);
+    material.specularShininess+=glazeLevel*53.;
+  `);
 }

@@ -1,4 +1,5 @@
-import {remainingFinish} from './materials.js'
+import {remainingFinish,finishUniforms} from './materials.js'
+import {stoneFinish} from './stone-skin.js'
 import * as T from './three.module.js'
 const noise=(x,y,z)=>{
  const v=Math.sin(x*131.27+y*318.15+z*291.78)*4817.07
@@ -30,6 +31,8 @@ export const damage=`
  float coarse=irregular(vRest*11.);
  float dust=grit(floor(vRest*390.));
  float shade=1.,chip=0.,fissure=0.;
+ float spall=0.,powder=0.;
+ vec2 chipPlane=vRest.xy;
  for(int j=0;j<6;j++){
   if(j>=scarCount)break;
   vec3 axis=abs(impactAxis[j]);
@@ -52,12 +55,37 @@ export const damage=`
    float fork=abs(sin(a*8.+jag+.85*t));
    float f=(1.-smoothstep(.014,.099,branches*max(t,.3)))*(1.-smoothstep(.54,1.62,t+.42*(coarse-.5)));
    f+=.52*(1.-smoothstep(.015,.11,fork))*(1.-smoothstep(.2,.8,t));
-   fissure=max(fissure,min(1.,f)*fall);
-   chip=max(chip,(1.-smoothstep(.53,.58,edge))*fall);
-   shade*=1.-fall*.71*(1.-smoothstep(0.,.78,edge));
+   if(ductile<-.5){
+    // Crushed mortar in the core, a broken pale rim and tapered, branched
+    // hairlines beyond. The same grain follows the member after a split.
+    float phase=grit(footprint[j].xyz*100.)*6.283;
+    float path=3.*a+phase+.78*jag+.52*sin(5.*a+2.2*t+phase);
+    float hair=abs(sin(path))*max(.31,t);
+    float forkLine=abs(sin(path-.87*t+.61+block*.35))*max(.36,t);
+    float split=1.-smoothstep(.003,.053,hair);
+    split=max(split,.75*(1.-smoothstep(.001,.032,forkLine))*(1.-smoothstep(.7,1.22,t)));
+    split*=1.-smoothstep(.69,1.52,t+.25*sin(a*2.+phase)+.28*(coarse-.5));
+    fissure=max(fissure,fall*split);
+    float chipped=(1.-smoothstep(.52,.575,edge))*fall;
+    if(chipped>chip)chipPlane=axis.x>.01?vRest.yz:axis.y>.01?vRest.xz:vRest.xy;
+    chip=max(chip,chipped);
+    spall=max(spall,fall*(1.-smoothstep(.575,.633,edge)));
+    powder=max(powder,fall*(1.-smoothstep(.63,.96,edge)));
+    shade=min(shade,1.-fall*.6*(1.-smoothstep(.06,.72,edge)));
+   }else{
+    fissure=max(fissure,min(1.,f)*fall);
+    chip=max(chip,(1.-smoothstep(.53,.58,edge))*fall);
+    shade*=1.-fall*.71*(1.-smoothstep(0.,.78,edge));
+   }
   }
  }
  vec3 raw=ductile>.5?vec3(.69,.72,.75)*(.46+.54*crumb):vec3(.38,.318,.264)*(.24+.86*crumb+.44*dust);
+ if(ductile<-.5){
+  raw=aggregateFinish(chipPlane,chip)*(.42+.53*block+.34*dust);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.53,.48,.406)*(.51+.82*crumb),powder*(.21+.13*dust));
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.54,.485,.398)*(.58+.52*dust),spall);
+  chipHeight+=.002*(spall-chip)-.0013*fissure;
+ }
  diffuseColor.rgb=mix(diffuseColor.rgb,raw,chip)*max(.14,shade)*(1.-.89*fissure);
 `
 function surface(p,hits,mats){
@@ -67,12 +95,14 @@ function surface(p,hits,mats){
   const h=hits[i]||[0,0,0,0,1,0]
   fp.push(new T.Vector4(...h.slice(0,3),h[4]));axes.push(new T.Vector3().setComponent(h[3],h[5]))
  }
- mat.customProgramCacheKey=()=>'plastic-scar-52-'+p.mat
+ mat.customProgramCacheKey=()=>'plastic-scar-gravel-'+p.mat
  mat.onBeforeCompile=s=>{
-  Object.assign(s.uniforms,{footprint:{value:fp},impactAxis:{value:axes},scarCount:{value:hits.length},ductile:{value:p.mat==='metal'?1:0}})
+  Object.assign(s.uniforms,{footprint:{value:fp},impactAxis:{value:axes},scarCount:{value:hits.length},ductile:{value:p.mat==='metal'?1:p.mat==='concrete'?-1:0}})
   s.vertexShader='attribute vec3 rest; varying vec3 vRest;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vRest=rest;')
   s.fragmentShader=fragment+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+damage)
+  stoneFinish(s)
   if(mats[p.mat].weatherMap){
+   finishUniforms(s,mats)
    s.uniforms.weatherAtlas={value:mats[p.mat].weatherMap}
    s.uniforms.home={value:new T.Vector3(p.x,p.y,p.z)}
    s.vertexShader='uniform vec3 home; varying vec3 vOld;\n'+s.vertexShader.replace('vRest=rest;',`
@@ -84,7 +114,12 @@ function surface(p,hits,mats){
     vOld=vec3(facade*vec2(.237,.307)+delta*.173,src.y);
    `)
    s.fragmentShader='varying vec3 vOld;\n'+remainingFinish(mats)+s.fragmentShader.replace('#include <color_fragment>',
-    '#include <color_fragment>\n diffuseColor.rgb=oldSurface(diffuseColor.rgb,'+Object.keys(mats).indexOf(p.mat)+'.,sampledDiffuseColor.r,vOld);\n')
+    '#include <color_fragment>\n diffuseColor.rgb=oldSurface(diffuseColor.rgb,'+Object.keys(mats).indexOf(p.mat)+'.,sampledDiffuseColor.r,vOld,vMapUv,diffuse);\n')
+   if(p.mat==='concrete')s.fragmentShader=s.fragmentShader.replace('#include <alphamap_fragment>',`
+    glazeLevel*=1.-spall;
+    chipHeight+=(relief+.0031*sampledDiffuseColor.r)*(1.-spall);
+    #include <alphamap_fragment>
+   `)
   }
  }
  const heavy=hits.some(h=>h[5]>.95)

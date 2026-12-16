@@ -164,6 +164,45 @@ export function boardCount(p){
  return clamp(Math.round(Math.min(w,d)/.205),1,17)
 }
 
+// A long reinforced member crushes locally. Two glancing cuts establish the
+// gap, then rake off each corner of both ends. Every bevel is itself a chip
+// carved from that end. Nothing is spawned on top of the original volume.
+function shearFrame(src,hit,mode,rand,along,L,B,D,i){
+ const result=[]
+ const add=(f,zone=0)=>{const s=solid(f,zone);if(s)result.push(s)}
+ const blast=mode==='blast'
+ const gap=Math.min(.16*L,B*(blast?.64:.34))
+ const at=clamp(hit.getComponent(i),-L*.5,L*.5)
+ let middle=src
+ for(const side of [-1,1]){
+  const slope=along(side,rand(-.23,.23)*gap/B,rand(-.27,.27)*gap/D)
+  const d=side*at+gap*rand(.86,1.09)
+  let end
+  ;[middle,end]=split(middle,slope,d)
+  if(!end)continue
+  const phase=rand(0,tau)
+  for(let t=0;t<4;t++){
+   const a=phase+t*tau/4+rand(-.28,.28)
+   const r=gap*rand(.47,1.33)
+   const bevel=along(0,Math.cos(a)*r/B,Math.sin(a)*r/D).add(slope)
+   const [chip,seat]=split(end,bevel,d-r*rand(.06,.29))
+   add(chip);end=seat
+  }
+  add(end,side)
+ }
+ // Intersect the core with oblique cleavages. The orientations are shared
+ // across its two halves so the new cut faces meet exactly on the seam.
+ const seam=along(rand(-.19,.19)*B/gap,1,rand(-.6,.6)*B/D)
+ const slice=along(rand(-.28,.28)*D/gap,rand(-.55,.55)*D/B,1)
+ for(const half of split(middle,seam,seam.getComponent(i)*at+B*rand(-.12,.12),.34)){
+  for(const chunk of split(half,slice,slice.getComponent(i)*at,.3)){
+   if(!blast){add(chunk);continue}
+   const n=along(1,rand(-.71,.71)*gap/B,rand(-.71,.71)*gap/D)
+   for(const chip of split(chunk,n,at,.32))add(chip)
+  }
+ }
+ return result
+}
 function plankFracture(p,src,hit,mode,rand){
  const dims=p.originalSize||[p.w,p.h,p.d]
  const i=dims[0]>=dims[2]?0:2,j=2-i
@@ -222,6 +261,8 @@ export function fracture(p,hit,mode='hammer',seed=187){
  const size=[p.w,p.h,p.d],order=[0,1,2].sort((a,b)=>size[b]-size[a])
  const [i,j,k]=order,L=size[i],B=size[j],D=size[k]
  const along=(a,b,c)=>V().setComponent(i,a).setComponent(j,b).setComponent(k,c)
+ if(!p.faces&&p.mat==='concrete'&&p.role==='frame'&&L>2.3*B&&D>.11)
+  return shearFrame(src,hit,mode,rand,along,L,B,D,i)
  const hammer=mode==='hammer',blast=mode==='blast',glass=p.mat==='glass'
  const wood=(p.mat==='wood'||p.mat==='siding'||p.mat==='paint')&&(L/B>2.1||p.core)
  const center=along(clamp(hit.getComponent(i),-L*.41,L*.41),clamp(hit.getComponent(j),-B*.41,B*.41),0)

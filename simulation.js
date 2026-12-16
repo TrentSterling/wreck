@@ -42,6 +42,7 @@ export class Simulation{
   }
   this.resident=new Map();this.trails=0;this.hot=0
   this.masonry=new Masonry(this)
+  this.openings=new Map()
   this.rims=new Map();this.fractures=0;this.cutVolume=0;this.cutError=0;this.rejectedCuts=0;this.frayCount=0;this.shardBudget=0
   this.colliders=[];this.byHandle=new Map();this.owners=[];this.bodies=new Map()
   this.sequence=0;this.tick=0;this.destroyed=0;this.removed=new Set()
@@ -158,7 +159,14 @@ export class Simulation{
   if(inherit)loc.sub(inherit.center).applyQuaternion(q).add(inherit.pos)
   let vel=inherit?inherit.v.clone():vec(),spin=inherit?inherit.spin.clone():vec()
   if(inherit?.spin)vel.add(vec().crossVectors(spin,loc.clone().sub(inherit.pos)))
-  if(blast){
+  if(blast?.drive){
+   // A final hammer strike topples each severed end about its own mass
+   // center. The heavy far end should not spin like one of the small chips.
+   const lever=blast.p.clone().sub(loc)
+   const impulse=blast.force/(1.1+lever.length())
+   vel.addScaledVector(blast.drive,impulse)
+   spin.addScaledVector(vec().crossVectors(lever,blast.drive),impulse*2.1/(.2+lever.lengthSq()))
+  }else if(blast){
    const away=loc.clone().sub(blast.p),r=away.length()
    away.y+=.52;away.z+=.22
    const kick=blast.force*Math.max(.08,1-r/6)/Math.pow(ids.length,.24)
@@ -243,6 +251,7 @@ export class Simulation{
  // An anchored rim is a replacement for one logical node. All remaining
  // convex cells inherit the original support and leave when it fails.
  looseRim(id,kick){
+  this.openings.delete(id)
   const rim=this.rims.get(id)
   if(!rim){
    if(this.n[id].mat==='brick'){this.graph.isolate(id);this.masonry.free(this.n[id],kick);return true}
@@ -261,6 +270,7 @@ export class Simulation{
   p.anchored=false;this.changes.push(['gone',[p.id]])
   const group=this.create([p.id],kick)
   if(!rim.size){
+   this.openings.delete(p.parent)
    this.rims.delete(p.parent);this.graph.isolate(p.parent);this.graph.gone[p.parent]=1;this.destroyed++;this.settle(p.lot,kick)
   }
   return group
@@ -281,13 +291,27 @@ export class Simulation{
  }
  // The source solids never change coordinate system. Child cuts operate on
  // the actual remaining convex cells, never on a new copy of the parent box.
- commitCut(p,parts,point,kick,mode,root,inherit=null,fold=null){
+ commitCut(p,parts,point,kick,mode,root,inherit=null,fold=null,lip=null){
   const prior=p.scars||this.damage.hits.get(p.id)
   const scars=fold&&(prior?.length||0)<6?[...(prior||[]),fold]:prior
   const before=volumeOf(p)
   const solid=p.materialVolume??Math.max(0,before-(this.damage.excavated.get(p.id)?.lost||0))
   const rim=root&&(this.rims.get(root.id)||new Set())
   rim?.delete(p.id)
+  // For vertical battens fixed to a single rail, only the end with the
+  // actual fastener can remain in the aperture. The severed fibers still
+  // belong to one plank and tumble together using a single collider.
+  let freeEnd=0
+  if(root===p&&p.mat==='wood'&&p.role==='skin'&&p.h>4*Math.max(p.w,p.d)&&!p.rx&&!p.rz){
+   let high=false,low=false
+   this.graph.each(p.id,j=>{
+    const support=this.n[j]
+    if(support.role==='trim'||this.graph.gone[j])return
+    if(support.y>=point.y)high=true
+    if(support.y<=point.y)low=true
+   })
+   if(high!==low)freeEnd=high?-1:1
+  }
   this.fractures++
   if(this.frayCount++<28)this.emit('fray',point,p,mode==='hammer'?.78:.56)
   this.hide(p.id)
@@ -295,23 +319,34 @@ export class Simulation{
   let delivered=0
   for(const part of parts){
    const {offset,w,h,d,faces,hull,volume,zone}=part
-   const stable=!!root&&zone!==0&&volume>.000008
+   const stable=!!root&&zone!==0&&zone!==freeEnd&&volume>.000008
    const c=offset.clone().applyQuaternion(p.r).add(p)
    const piece={id:this.n.length,role:p.role,core:p.core,lot:p.lot,mat:p.mat,color:p.color,r:p.r,
      x:c.x,y:c.y,z:c.z,w,h,d,faces,hull,volume,generation:root?1:(p.generation||0)+1,parent:root?.id??p.id,anchored:stable,
      originalSize:p.originalSize||[p.w,p.h,p.d],uvOffset:offset.toArray().map((v,i)=>v+(p.uvOffset?.[i]||0))}
    piece.materialVolume=volume*solid/before
    if(scars?.length)piece.scars=scars
+   // A fractured edge sheds its coating beyond the actual cut. Keep the
+   // weathered perimeter on the surviving hull and any later loose pieces.
+   // This is a finish footprint only. It cannot alter the excavated mass.
+   if(p.lips)piece.lips=p.lips
+   if(lip&&stable){
+    const old=piece.lips||[]
+    piece.lips=old.filter(l=>l[6]!==lip[6]).slice(-1).concat([lip])
+   }
    delivered+=volume
    this.n.push(piece)
    const {hull:omitted,...visual}=piece
    this.changes.push(['extra',{...visual,r:{x:p.r.x,y:p.r.y,z:p.r.z,w:p.r.w}}])
    if(stable){rim.add(piece.id);this.collider(piece);continue}
-   if(volume<.00008){
+   if(volume<.00008||root&&p.mat==='concrete'&&volume<.004&&mode!=='blast'){
     this.create([piece.id],{...kick,p:point,force:1.8,cosmetic:true},inherit)
-   }else if(zone!==0&&!root){
+   }else if(zone!==0&&(!root||zone===freeEnd)){
     if(!packs.has(zone))packs.set(zone,[])
     packs.get(zone).push(piece.id)
+   }else if(kick?.drive){
+    // Loose fragments fan out from the crushed zone between the end caps.
+    this.create([piece.id],{p:point,force:3.4,cosmetic:volume<.002},inherit)
    }else this.create([piece.id],kick,inherit)
   }
   this.cutVolume+=volumeOf(p)
@@ -320,17 +355,27 @@ export class Simulation{
   if(rim?.size)this.rims.set(root.id,rim)
   return true
  }
- punch(root,point,kick,mode,radius=breachRadius(root,mode)){
+ punch(root,point,kick,mode,radius=breachRadius(root,mode),opening=null){
   if(this.graph.gone[root.id])return false
   const {id}=root,planks=isPlankFloor(root),old=this.rims.get(id)
   if(!old&&this.removed.has(id))return false
-  const seed=Math.imul(id+11,393241)+this.fractures
+  const seed=opening?.seed??(Math.imul(id+11,393241)+this.fractures)
+  const span=[root.w,root.h,root.d].sort((a,b)=>a-b)[1]
+  // Painted door leaves retain the existing follow-up to knock them free.
+  const wide=mode==='hammer'&&!planks&&span>1.15&&!(root.mat==='paint'&&root.role==='skin')
+  const extent=wide?Math.max(radius,Math.min(span*.43,.66)):radius
   const inv=root.r.clone().invert()
   const cells=old?[...old]:[id]
   const blast=mode==='blast'
   // A through-tear bends the retained skin and the ejected plug in
   // the same rest frame. Convex contacts keep their true cut outline.
-  let fold=null
+  let fold=null,lip=null
+  if(root.mat==='concrete'&&span>.72){
+   const dims=[root.w,root.h,root.d],k=dims.indexOf(Math.min(...dims))
+   const center=point.clone().sub(root).applyQuaternion(inv).toArray()
+   center[k]=Math.sign(center[k]||1)*dims[k]*.5
+   lip=[...center,k,radius*1.92,1,seed]
+  }
   if(root.mat==='metal'){
    const dims=[root.w,root.h,root.d],k=dims.indexOf(Math.min(...dims))
    const center=point.clone().sub(root).applyQuaternion(inv).toArray()
@@ -347,10 +392,10 @@ export class Simulation{
     const side=Math.abs(local.getComponent(z))
     if(Math.hypot(gap/(blast?.785:.25),side/(blast?.585:.16))>1)continue
    }
-   const parts=planks?fracture(p,local,mode,seed+i):perforate(p,local,mode,seed,radius)
+   const parts=planks?fracture(p,local,mode,seed+i):perforate(p,local,mode,seed,radius,extent)
    if(!parts.some(q=>!q.zone))continue
    if(!validCut(p,parts)){this.rejectedCuts++;continue}
-   this.commitCut(p,parts,point,kick,mode,root,null,fold)
+   this.commitCut(p,parts,point,kick,mode,root,null,fold,lip)
    changed=true
   }
   if(!changed)return false
@@ -363,7 +408,42 @@ export class Simulation{
    // Even the last thin edge must fall away as the remaining solids.
    if(!rim)this.rims.set(id,new Set())
    this.breakStatic(id,kick,false)
-  }else if(root.core)this.changes.push(['strain',id])
+  }else{
+   if(root.core)this.changes.push(['strain',id])
+   if(opening)opening.radius=radius
+   else if(extent>radius){
+    const list=this.openings.get(id)||[]
+    if(list.length===8)list.shift()
+    list.push({point:point.clone(),seed,radius,extent})
+    this.openings.set(id,list)
+   }
+  }
+  return true
+ }
+ // A continued swing into empty space catches the fracture lip. Keep the
+ // impact in the wall's original frame so the same jagged polygon grows
+ // through the retained solids, even with a little movement between hits.
+ widen(eye,dir,depth){
+  let best
+  for(const [id,list] of this.openings){
+   const root=this.n[id]
+   for(const opening of list){
+    if(opening.radius>=opening.extent)continue
+    const offset=opening.point.clone().sub(eye)
+    const along=offset.dot(dir)
+    if(along<=0||along>depth+.01)continue
+    const r=Math.min(.345,opening.radius*.8)
+    if(offset.lengthSq()-along*along>r*r)continue
+    best={root,opening};depth=along
+   }
+  }
+  if(!best)return false
+  const {root,opening}=best,{point,radius,extent}=opening
+  const kick={p:point,force:2.8}
+  this.frayCount=0
+  if(!this.punch(root,point,kick,'hammer',Math.min(radius+.22,extent),opening))return false
+  this.emit('hit',point,root,1)
+  this.settle(root.lot,kick)
   return true
  }
  breakMoving(g,id,kick,mode){
@@ -530,6 +610,7 @@ export class Simulation{
   if(tool===0&&!xray&&this.rims.size){
    // A broad swing catches a broken lip when the center ray passes through.
    let closest=null,depth=hit?.distance??3.35
+   if(this.openings.size&&this.widen(eye,dir,depth))return
    for(const [i,rim] of this.rims){
     const node=this.n[i]
     if(isPanel(node)&&!(node.mat==='paint'&&node.role==='skin'))continue
@@ -704,8 +785,9 @@ export class Simulation{
     let a=this.byHandle.get(e.collider1()),b=this.byHandle.get(e.collider2())
     if(this.owners[b])[a,b]=[b,a]
     const source=this.owners[a]
-    if(source&&b<this.base&&!this.graph.gone[b]&&source!==this.held&&this.tick-source.born>3){
-     if(this.collapse)this.collapse.impact(b,pos(this.colliders[a].translation()),f,source.rb.mass())
+    const target=b>=this.base&&this.n[b]?.anchored?this.n[b].parent:b
+    if(this.collapse&&source&&target<this.base&&!this.graph.gone[target]&&source!==this.held&&this.tick-source.born>3){
+     this.collapse.impact(target,null,f,source.rb.mass(),this.colliders[a],this.colliders[b])
     }
     if(!this.collapse&&f>3500&&source&&!this.n[a].faces&&b<this.base&&!this.graph.gone[b]&&this.tick-source.born>7&&f/source.rb.mass()>195&&this.n[b].role!=='foundation')secondary=[b,f,pos(this.colliders[a].translation())]
    }

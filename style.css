@@ -122,3 +122,12 @@ dialog{padding:25px 27px;width:min(445px,94vw);color:white;border:1px solid #fff
 #jumpTo button{font:16px Cond;letter-spacing:.015em;background:#34404a;padding:7px 10px}
 #jumpTo button:hover,#jumpTo button:focus-visible{background:var(--gold);color:#171c22}
 @media(max-height:650px){#jumpTo{gap:4px}#jumpTo button{font-size:14px;padding:5px 8px}}
+/* Leave the impact area open. Esc always brings clickable controls back. */
+@media(pointer:fine){
+ body.play:not(.scan,.driving) :is(header,#stats,#modes,#rack,#fly,#hoist,#hint){transition:opacity .32s}
+ body.play.quiet:not(.scan,.driving) :is(header,#stats,#modes,#rack,#fly,#hoist,#hint){opacity:0;visibility:hidden;transition:opacity .42s,visibility 0s .42s}
+ body.play:not(.scan,.driving) #cross{width:4px;height:4px;border-radius:50%;background:#fff9;box-shadow:0 0 3px #141719}
+ body.play.clean:not(.driving,.scan) :is(header,#cross,#stats,#modes,#rack,#fly,#hoist,#hint,#toast){display:none}
+}
+#cityMap{max-height:94dvh;overflow:auto;touch-action:pan-y}
+#cityMap *{touch-action:pan-y}

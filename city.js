@@ -1,3 +1,4 @@
+import {pier} from './pier.js'
 import {foundry} from './foundry.js'
 import {gantry} from './gantry.js'
 import {streetPlan,structural,utilities} from './blueprint.js'
@@ -22,6 +23,7 @@ export function cityPlan(){
   }
   const build=(kind==='ranch'||kind==='villa')?buildCottage:buildUrban
   if(kind==='foundry')foundry(add,link)
+  else if(kind==='pier')pier(add,link)
   else if(kind==='gantry')gantry(add,link)
   else build(kind,seed,add,link)
   utilities(nodes,add,link)

@@ -2,7 +2,7 @@ import {districts,kindNames,streets} from './layout.js'
 const $=id=>document.getElementById(id)
 export function cityMap(plan,loss,travel){
  const el=$('mapGrid'),buttons=[]
- const types={gantry:'dock',foundry:'dock',ranch:'home',villa:'home',house:'home',apartment:'apt',shop:'retail',tower:'tall',warehouse:'factory'}
+ const types={pier:'dock',gantry:'dock',foundry:'dock',ranch:'home',villa:'home',house:'home',apartment:'apt',shop:'retail',tower:'tall',warehouse:'factory'}
  const describe=s=>{
   const [start,end]=plan.lots[s.id]
   const damage=Math.round(100*loss[s.id]/(end-start))

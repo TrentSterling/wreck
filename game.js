@@ -23,16 +23,16 @@ renderer.autoClear=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type
 renderer.info.autoReset=false
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(55,1,.103,210)
 camera.rotation.order='YXZ'
-scene.background=new T.Color(0x99c6ef);scene.fog=new T.FogExp2(0xc7dff1,.0098)
-const sun=new T.DirectionalLight(0xffe9cb,2.73)
+scene.background=new T.Color(0x99c6ef);scene.fog=new T.FogExp2(0xa6b6ca,.0061)
+const sun=new T.DirectionalLight(0xffe3bc,3.03)
 const finish=makeFinish(renderer,sun)
-sun.position.set(-38,42,31);sun.castShadow=true;scene.add(sun.target)
+sun.position.set(-17,33,-51);sun.castShadow=true;scene.add(sun.target)
 Object.assign(sun.shadow.camera,{left:-29,right:29,bottom:-25,top:28,near:.5,far:126})
 sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.00022;sun.shadow.normalBias=.028;sun.shadow.radius=1.35
-scene.add(new T.HemisphereLight(0xd8ebff,0xe6c6b3,1.34),sun)
-const boxes=[],plan=cityPlan(),spawn=[-56,.91,-93.5],eye=V(),target=V(),dir=V()
+scene.add(new T.HemisphereLight(0xc0d6ff,0xdeb79a,.94),sun)
+const boxes=[],plan=cityPlan(),spawn=[-58.88,1.01,-132.04],eye=V(),target=V(),dir=V()
 let epoch=0,ready=false,playing=false,tool=0,xray=false,slow=false,muted=false,held=null,stats=[],zoom=1,dirty=true
-let contactDue=0
+let hudTimer,contactDue=0,impactAge=1,impactWeight=0
 let yaw=0,pitch=0,fireTime=-1000,recoil=0,bump=0,keys={},heldClick=false,drag=null,pad=[0,0],jump=false,previousInput='',toastId
 const coarse=matchMedia('(pointer:coarse)').matches
 const adaptive=adaptiveQuality(coarse),graphics=$('quality')
@@ -58,11 +58,37 @@ const scenery=buildStreet(scene,(...args)=>boxes.push(args))
 function initWorker(){epoch++;ready=false;send({init:true,spawn,boxes,scenery});previousInput='';held=null;stats=[]}
 initWorker()
 const houses=buildRenderer(scene,plan),hands=makeHands(),fx=makeFX(scene,camera)
+// One shared local fill for the nearest station. The lit ceiling bank follows
+// live fixtures, outages and replay without allocating per-lamp lights.
+const stations=districts.filter(s=>s.kind==='pier'||s.kind==='foundry').map(s=>{
+ const bank=plan.nodes.slice(...plan.lots[s.id]).filter(p=>p.color===0xfffddd&&p.mat==='paint'&&p.d>1)
+ return {s,bank}
+})
+const fill=new T.PointLight(0xffdda8,0,7.6,1.74)
+scene.add(fill)
+function stationLight(data){
+ fill.intensity=0
+ if(xray||quality()==='lite')return
+ let nearest=28*28
+ for(const {s,bank} of stations){
+  const d=(camera.position.x-s.x)**2+(camera.position.z-s.z)**2+(camera.position.y-2)**2
+  if(!bank.length||d>=nearest||data.hazards.power.includes(s.id))continue
+  nearest=d
+  let live=0
+  for(const p of bank){
+   const a=houses.byId[p.id]
+   if(!a.hidden&&!a.detached)live++
+  }
+  fill.position.set(s.x+.95,s.kind==='pier'?3.19:3.36,s.z+1.93)
+  fill.intensity=(s.kind==='pier'?3.35:4.12)*live/bank.length
+ }
+}
 const tape=houses.tape
 const views={scenery:new SceneryView(scene,scenery),fleet:new FleetView(scene,camera),twister:new TwisterView(scene),hazards:new HazardsView(scene,houses),rig:new RigView(scene)}
 let extras=null,driving=null,orbit=0,elevation=.36,recordTime=0,resumeReplay=false,replayQueue=[],sandboxResume=false
 function updateViews(data,dt){
  if(!data)return
+ stationLight(data)
  views.scenery.update(data.scenery,dt,data.hazards.power)
  if(data.fleet.driving&&(!tape.active||replay.follow))views.scenery.screen(camera.position,data.fleet.driving)
  views.fleet.update(data.fleet,dt)
@@ -183,14 +209,17 @@ function travel(s,spot){
   x=s.x+spot[0];z=s.z+spot[1];yaw=spot[4]||0;pitch=spot[2];select(spot[3]||0)
   if(xray)toggleX()
  }
- target.set(x,1.775,z);eye.copy(target);aim();held=null;bump=recoil=0
+ target.set(x,1.775,z);eye.copy(target);aim();held=null;impactAge=1;bump=recoil=0
  send({travel:[x,z],look:dir.toArray()});dirty=true
  locate();start()
 }
 const workshop=districts.find(site=>site.kind==='foundry')
+const quay=districts.find(site=>site.kind==='pier')
 const brickRanch=districts.find(site=>site.address==='527 Pine St')
 for(const [name,destination,site=workshop] of [
- ['Steel shutter',[-4.2,6.87,0]],['Concrete pier',[2.15,6.87,0]],['Glass',[4.2,6.87,.025]],
+ ['Tile column',[1.12,3.96,.012,0,.405],quay],['Mural',[0,-1.18,-.011],quay],
+ ['Glass canopy',[1.37,-5.03,1.29,0,1.52],quay],['Kiosk',[-5.1,-.48,-.012],quay],
+ ['Waterfront',[0,-15.8,-.036],quay],['Foundry 5',[4,18.5,.253,0,.433]],['Steel shutter',[-4.2,6.87,0]],['Concrete pier',[2.15,6.87,0]],['Glass',[4.2,6.87,.025]],
  ['Brickwork',[0,-9.36,-.192,1,Math.PI]],['Crate',[-5.16,9.2,-.36,2]],['Bungalow',null,districts[1]],
  ['Plank floor',[.32,3.18,-.99,0],districts[1]],['Skylight',[0,0,.88,1,2.25]],['Brick ranch',[3.984,6.8,.05,0],brickRanch]
 ]){
@@ -210,7 +239,7 @@ const projectiles=new T.InstancedMesh(new T.SphereGeometry(.084,8,6),new T.MeshB
 projectiles.count=0;projectiles.frustumCulled=false;scene.add(projectiles)
 const temp=new T.Matrix4()
 function position(){
- yaw=Math.atan2(spawn[0]+62.7,spawn[2]+108);pitch=.253
+ yaw=Math.atan2(spawn[0]+60,spawn[2]+134.65);pitch=.012
  target.set(spawn[0],spawn[1]+.795,spawn[2]);eye.copy(target)
 }
 position();locate();select(0)
@@ -243,9 +272,12 @@ function receive(d){
     if(type==='rumble')finish.air.burst(v,.62)
     else if(type==='fray'&&p?.mat!=='glass'&&p?.mat!=='metal')finish.air.burst(v,p?.mat==='concrete'?.33:.14)
    }
-   if(type==='hit'&&tool===0&&v.distanceToSquared(eye)<12)bump=Math.max(bump,.041)
+   if(type==='hit'&&tool===0&&v.distanceToSquared(eye)<12){
+    impactAge=0;impactWeight=p?.mat==='glass'?.37:p?.mat==='wood'?.61:1
+    if(p?.mat==='concrete'||p?.mat==='brick')finish.air.burst(v,.13)
+   }
    if(type==='shock'||type==='rumble')bump=Math.max(bump,Math.min(.13,.8/(1+v.distanceTo(eye))))
-   fx[type]?.(v,p?.mat||'metal',p?.color||0xa98866,power)
+   fx[type]?.(v,p?.mat||'metal',p?.color||0xa98866,power,houses.byId[id])
   }
  }
  projectiles.count=d.rockets.length
@@ -254,14 +286,20 @@ function receive(d){
 }
 function reset(){
  if(!ready)return
- projectiles.count=0;contactDue=0;recoil=bump=walking=0;fireTime=-1000
+ projectiles.count=0;contactDue=0;impactAge=1;recoil=bump=walking=0;fireTime=-1000
  keys={};heldClick=false;setVehicle(null);setFly(false);fx.reset();finish.air.reset()
  for(const view of Object.values(views))view.reset()
  if(tool===3)setFly(true)
  recordTime=0;extras=null;houses.reset();position();locate();initWorker()
  renderer.shadowMap.needsUpdate=true;dirty=true;info('City rebuilt')
 }
+function showTools(){
+ document.body.classList.remove('quiet')
+ clearTimeout(hudTimer)
+ hudTimer=setTimeout(()=>document.body.classList.add('quiet'),2400)
+}
 function select(i){
+ showTools()
  if(tool!==i){send({drop:true,action:'cancel'});held=null;fireTime=-1000}
  if(i===3&&!fly)setFly(true)
  document.body.classList.toggle('hero',i===3)
@@ -276,7 +314,7 @@ function select(i){
 function aim(){camera.rotation.set(pitch,yaw,0);camera.getWorldDirection(dir)}
 function fire(){
  const now=performance.now()
- if(!playing||!ready||driving||now-fireTime<([610,545,210,322][tool]||185))return
+ if(!playing||!ready||driving||now-fireTime<([HAMMER_CYCLE*1000+5,545,210,322][tool]||185))return
  if(tool>=3){
   fireTime=now;command(tool===3?'smash':tools[tool]);recoil=1;return
  }
@@ -304,7 +342,7 @@ function pause(){
 function start(){
  frames=[];lastStat=last=performance.now();adaptive.reset()
  if(!ready||tape.active||$('sandbox').open||$('controls').open||$('cityMap').open)return
- fx.unlock();canvas.focus();playing=true;send({pause:false});document.body.classList.add('play');previousInput=''
+ fx.unlock();canvas.focus();playing=true;showTools();send({pause:false});document.body.classList.add('play');previousInput=''
  if(!coarse)try{canvas.requestPointerLock()?.catch(()=>{if(!driving)info('Drag to look · click to use')})}catch{info('Drag to look · click to use')}
 }
 function help(){
@@ -330,6 +368,7 @@ window.addEventListener('keydown',e=>{
  if(e.repeat)return
  if(k==='Escape'){pause();return}
  if(k==='KeyQ'){sandbox();return}
+ if(k==='KeyU'&&!driving){document.body.classList.toggle('clean');return}
  if(k==='KeyY'){instant();return}
  if(k==='KeyE'){if(!playing)start();command('enter');return}
  if(!driving&&/^Digit[1-8]$/.test(k)){select(Number(k.slice(-1))-1);return}
@@ -423,8 +462,14 @@ function loop(t){
   }
   if(heldClick&&tool!==2&&tool<4)fire()
   camera.position.y+=Math.sin(t*.012)*.018*walking
-  bump*=Math.exp(-dt*9);camera.rotation.x+=bump*(Math.random()-.5)+recoil*recoil*.026
-  camera.rotation.z=bump*(Math.random()-.5)*.38
+  // A strike leads with the shoulder, recoils at actual contact, then
+  // settles. Keep gameplay aim independent of this display-only impulse.
+  const pulse=impactWeight*Math.exp(-impactAge*14),swing=tool===0?Math.sin((1-recoil)*Math.PI*2)*recoil:0
+  bump*=Math.exp(-dt*9)
+  camera.rotation.x+=bump*(Math.sin(t*.061)*.33+Math.cos(t*.116)*.17)+pulse*.034*Math.cos(impactAge*38)+(tool===0?swing*.014:recoil*recoil*.026)
+  camera.rotation.z=bump*Math.sin(t*.052)*.19-.017*swing-.024*pulse*Math.cos(impactAge*25)
+  camera.position.addScaledVector(dir,-pulse*.067)
+  impactAge+=dt
   recoil=tool===0&&recoil>0?clamp(1-(now-fireTime)/(HAMMER_CYCLE*1000),0,1):Math.max(0,recoil-dt*2.9)
   finish.air.advance(delta);fx.update(delta);fx.ambient(extras,delta)
  }
@@ -436,7 +481,7 @@ function loop(t){
  if(Math.abs(sun.target.position.x-eye.x)>5||Math.abs(sun.target.position.z-eye.z)>5||Math.abs(sun.target.position.y-eye.y)>12){
   const y=Math.max(1,Math.floor(eye.y/5)*5)
   sun.target.position.set(Math.round(eye.x/4)*4,y,Math.round(eye.z/4)*4)
-  sun.position.copy(sun.target.position).add(V(-38,42,31))
+  sun.position.copy(sun.target.position).add(V(-17,33,-51))
   renderer.shadowMap.needsUpdate=true
  }
  houses.draw(playing?dt:1,camera,quality(),playing?delta:0);scan.draw(eye)
@@ -445,7 +490,7 @@ function loop(t){
   recordTime+=playing?Math.max(0,raw*.001):0
   record()
  }
- if(tool<=3&&!driving)hands.update(tool,playing?dt:1,walking,recoil,!!held,camera.aspect,t*.001)
+ if(tool<=3&&!driving)hands.update(tool,playing?dt:1,walking,recoil,!!held,camera.aspect,t*.001,camera.quaternion)
  if(!xray&&(stats[3]||driving||extras?.scenery.poses.length||extras?.twister)&&frame%4===0)renderer.shadowMap.needsUpdate=true
  renderer.info.reset();finish.render(scene,camera,quality(),xray);renderer.clearDepth();if(!xray&&!driving&&tool<=3)renderer.render(hands.scene,hands.camera)
  if(playing)frames.push(raw)

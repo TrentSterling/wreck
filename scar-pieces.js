@@ -57,10 +57,69 @@ function split(poly,axis,bias,other=-1,scale=0){
  return [low,high]
 }
 
-export function scarFaces(p){
+// A shallow shear of the entire parent cuts through the concrete aggregate.
+// In the first two coordinates each strip is linear. Clamp against both end
+// planes with piecewise-linear flanks so an end cannot fold past the cover.
+// Every fragment and subsequent recut evaluates the same field, even on a
+// T-junction. The outside box stays fixed and the interior tiles it exactly.
+export function roughFaces(p){
+ const dims=p.originalSize,off=p.uvOffset
+ if(p.mat!=='concrete'||!dims||!off||Math.max(...dims)<.4||Math.min(...dims)<.065)return p.faces
+ const k=dims.indexOf(Math.max(...dims)),u=(k+1)%3,v=(k+2)%3
+ const half=dims[k]*.5,skew=.713,width=dims[u]+skew*dims[v]
+ const gap=Math.max(.041,width/(p.scars?.length?4:p.core?11:8)),amp=Math.min(.024,width*.04)
+ const noise=i=>{
+  let s=Math.imul(0x9e3779b1,i+297)
+  s=Math.imul(s^(s>>>16),0x846ca68b)
+  return ((s^(s>>>16))/2147483648)*amp
+ }
+ const out=[]
+ function strip(poly,cut,b){
+  const start=b*gap,h=noise(b),slope=(noise(b+1)-h)/gap
+  const line=h-start*slope
+  const patches=[poly]
+  if(poly.some(q=>Math.abs(q[1])>half-amp/.45)){
+   for(const side of [-half,half])for(const pitch of [-.45,.45]){
+    for(let j=patches.length-1;j>=0;j--){
+     const pair=split(patches[j],1,side+line/pitch,0,slope/pitch)
+     if(pair){patches[j]=pair[0];patches.push(pair[1])}
+    }
+   }
+  }
+  for(const part of patches){
+   const xyz=[]
+   for(const [q,y,z] of part){
+    const base=xyz.length,limit=.45*Math.max(0,half-Math.abs(y))
+    xyz[base+u]=q-skew*z-off[u]
+    xyz[base+v]=z-off[v]
+    xyz[base+k]=y+Math.min(limit,Math.max(-limit,line+q*slope))-off[k]
+   }
+   out.push({xyz,cut})
+  }
+ }
+ for(const f of p.faces){
+  const {xyz,cut}=f
+  let low=Infinity,high=-Infinity,poly=[]
+  for(let j=0;j<xyz.length;j+=3){
+   const z=xyz[j+v]+off[v],q=xyz[j+u]+off[u]+skew*z
+   low=Math.min(low,q);high=Math.max(high,q)
+   poly.push([q,xyz[j+k]+off[k],z])
+  }
+  if(poly.every(q=>q[1]>=half-eps)||poly.every(q=>q[1]<=-half+eps)){out.push(f);continue}
+  let b=Math.floor((low+eps)/gap)
+  for(;gap*(b+1)<high-eps;b++){
+   const pair=split(poly,0,gap*(b+1))
+   if(pair){strip(pair[0],cut,b);poly=pair[1]}
+  }
+  strip(poly,cut,b)
+ }
+ return out
+}
+
+export function scarFaces(p,source=p.faces){
  const hits=p.scars,dims=p.originalSize,off=p.uvOffset||[0,0,0]
  const plain=f=>({xyz:f.xyz,rest:f.xyz,cut:f.cut})
- if(!hits?.length||!dims)return p.faces.map(plain)
+ if(!hits?.length||!dims)return source.map(plain)
  const out=[],steel=p.mat==='metal',cache=new Map()
  function near(lo,hi,margin,box=false){
   for(const h of hits){
@@ -144,7 +203,7 @@ export function scarFaces(p){
   }else if(poly.some(q=>q[axis]>at+eps))visit(poly,cut,a,last)
   else visit(poly,cut,first,b)
  }
- for(const face of p.faces){
+ for(const face of source){
   const {xyz,cut}=face,poly=[],lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity]
   for(let i=0;i<xyz.length;i+=3){
    const q=[xyz[i]+off[0],xyz[i+1]+off[1],xyz[i+2]+off[2]]
