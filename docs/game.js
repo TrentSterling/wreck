@@ -6,10 +6,10 @@ import {RigView} from './rig-view.js'
 import {playback} from './playback.js'
 import {palette,tools,names,hints,glyph} from './sandbox.js'
 import {unpackFaces} from './transfer.js?v=55'
-import {scanner} from './scan.js?v=55'
+import {scanner} from './scan.js?v=56'
 import * as T from './three.module.js'
-import {breathe,drain,meter,frameHistory} from './performance.js?v=55'
-import {citySteps} from './city.js?v=54'
+import {breathe,drain,meter,frameHistory} from './performance.js?v=56'
+import {citySteps} from './city.js?v=56'
 import {districts,kindNames} from './layout.js'
 import {cityMap} from './map.js'
 import {buildStreetSteps} from './street.js?v=55'
@@ -18,7 +18,7 @@ import {makeFinish,adaptiveQuality} from './finish.js?v=55'
 import {makeHands,HAMMER_CYCLE,HAMMER_CONTACT} from './hands.js'
 import {makeFX} from './effects.js'
 const $=id=>document.getElementById(id),V=(...a)=>new T.Vector3(...a),clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
-const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=55',import.meta.url),{type:'module'})
+const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=56',import.meta.url),{type:'module'})
 let initial,workerStats=[],startupMs=0
 worker.onmessage=({data})=>{if(data.error)fail(data.error);else initial=data}
 worker.onerror=e=>fail(e.message||'Simulation failed to load')
@@ -39,7 +39,7 @@ sun.position.set(-17,33,-51);sun.castShadow=true;scene.add(sun.target)
 Object.assign(sun.shadow.camera,{left:-29,right:29,bottom:-25,top:28,near:.5,far:126})
 sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.00022;sun.shadow.normalBias=.028;sun.shadow.radius=1.35
 scene.add(new T.HemisphereLight(0xc0d6ff,0xdeb79a,.94),sun)
-const boxes=[],plan=await drain(citySteps()),spawn=[-58.88,1.01,-132.04],eye=V(),target=V(),dir=V()
+const boxes=[],plan=await drain(citySteps()),spawn=[-60,.94,-147.77],eye=V(),target=V(),dir=V()
 let epoch=0,ready=false,playing=false,tool=0,xray=false,slow=false,muted=false,held=null,stats=[],zoom=1,dirty=true
 let hudTimer,contactDue=0,impactAge=1,impactWeight=0
 let yaw=0,pitch=0,fireTime=-1000,recoil=0,bump=0,keys={},heldClick=false,drag=null,pad=[0,0],jump=false,previousInput='',toastId
@@ -60,10 +60,10 @@ function applyScale(){
 }
 function resize(){
  adaptive.reset();applyScale();camera.aspect=innerWidth/innerHeight
- camera.fov=(playing?66:55)+Math.max(0,1.38-camera.aspect)*29;camera.updateProjectionMatrix();dirty=true
+ camera.fov=(playing?70:62)+Math.max(0,1.38-camera.aspect)*29;camera.updateProjectionMatrix();dirty=true
 }
 function send(o){worker.postMessage({...o,epoch})}
-function info(t){$('toast').textContent=t;$('toast').style.opacity=1;clearTimeout(toastId);toastId=setTimeout(()=>$('toast').style.opacity=0,1300)}
+function info(t,ms=1300){$('toast').textContent=t;$('toast').style.opacity=1;clearTimeout(toastId);toastId=setTimeout(()=>$('toast').style.opacity=0,ms)}
 function fail(t){$('boot').style.display='flex';$('boot').style.fontSize='24px';$('boot').textContent=t}
 worker.onerror=e=>fail('Simulation failed to load. '+(e.message||'Reload the game.'))
 await phase('Laying streets')
@@ -199,6 +199,7 @@ function releaseBall(){
  send({releaseBall:true});$('hoist').hidden=true
 }
 $('hoist').onclick=releaseBall
+let climbLevel=0
 let fly=false,nearest=districts[1],descend=false,ascend=false
 function setFly(v){
  fly=v;previousInput='';$('fly').classList.toggle('on',v)
@@ -215,11 +216,25 @@ function locate(){
   if(d<distance){nearest=s;distance=d}
  }
  $('hoist').hidden=!!driving||Math.hypot(eye.x-ball.x,eye.z-ball.z)>40||houses.byId[ball.id].detached
- $('address').textContent=nearest.address+'  /  '+kindNames[nearest.kind]
+ const quayHere=nearest.kind==='pier'&&Math.abs(eye.x-nearest.x)<8.6&&Math.abs(eye.z-nearest.z)<16
+ const height=Math.max(0,eye.y-1.638)
+ // One cue per landing. The remaining posts can be outside the
+ // field of view when coming over the crest on a narrow display.
+ if(quayHere&&playing&&!fly&&!driving&&!tape.active&&Math.abs(eye.x-nearest.x)<2.8){
+  const z=eye.z-nearest.z
+  if(climbLevel===0&&height>=3.87&&height<4.6&&z>=-4.7&&z<-.45){
+   climbLevel=1
+   info('Gallery  ·  Break the next pair of teal columns',3000)
+  }else if(climbLevel<2&&height>=7.14&&z>.35){
+   climbLevel=2;showTools();info('Upper deck  ·  7.3 m',2400)
+  }
+ }
+ const level=height>=6.95?'Upper deck':height>=3.78?'Gallery':'Quayside'
+ $('address').textContent=quayHere?'North Quay  /  '+level+'  ·  '+height.toFixed(1)+' m':nearest.address+'  /  '+kindNames[nearest.kind]
 }
 function travel(s,spot){
  $('cityMap').close()
- setVehicle(null);setFly(tool===3)
+ setVehicle(null);setFly((spot?spot[3]:tool)===3)
  let x=s.x+2.1,z=s.z+s.facing*15.3
  yaw=Math.atan2(2.1,15.3*s.facing);pitch=s.kind==='tower'?.46:s.kind==='apartment'?.2:.085
  if(spot){
@@ -234,11 +249,11 @@ const workshop=districts.find(site=>site.kind==='foundry')
 const quay=districts.find(site=>site.kind==='pier')
 const brickRanch=districts.find(site=>site.address==='527 Pine St')
 for(const [name,destination,site=workshop] of [
- ['Tile column',[1.12,3.96,.012,0,.405],quay],['Mural',[0,-1.18,-.011],quay],
- ['Glass canopy',[1.37,-5.03,1.29,0,1.52],quay],['Kiosk',[-5.1,-.48,-.012],quay],
+ ['Roof climb',[0,-11.77,.12,0,Math.PI],quay],['Tile column',[1.12,3.96,.012,0,.405],quay],['Mural',[0,-1.18,-.011],quay],
+ ['Glass canopy',[4.47,-5.03,1.29,0,1.52],quay],['Kiosk',[-5.1,-.48,-.012],quay],
  ['Waterfront',[0,-15.8,-.036],quay],['Foundry 5',[4,18.5,.253,0,.433]],['Steel shutter',[-4.2,6.87,0]],['Concrete pier',[2.15,6.87,0]],['Glass',[4.2,6.87,.025]],
  ['Brickwork',[0,-9.36,-.192,1,Math.PI]],['Crate',[-5.16,9.2,-.36,2]],['Bungalow',null,districts[1]],
- ['Plank floor',[.32,3.18,-.99,0],districts[1]],['Skylight',[0,0,.88,1,2.25]],['Brick ranch',[3.984,6.8,.05,0],brickRanch]
+ ['Plank floor',[.32,3.18,-1.112,0],districts[1]],['Skylight',[0,0,.88,1,2.25]],['Brick ranch',[3.984,6.8,.05,0],brickRanch]
 ]){
  const b=document.createElement('button');b.textContent=name
  b.onclick=()=>travel(site,destination);$('jumpTo').append(b)
@@ -256,7 +271,7 @@ const projectiles=new T.InstancedMesh(new T.SphereGeometry(.084,8,6),new T.MeshB
 projectiles.count=0;projectiles.frustumCulled=false;scene.add(projectiles)
 const temp=new T.Matrix4()
 function position(){
- yaw=Math.atan2(spawn[0]+60,spawn[2]+134.65);pitch=.012
+ yaw=Math.PI;pitch=.12
  target.set(spawn[0],spawn[1]+.795,spawn[2]);eye.copy(target)
 }
 position();locate();select(0)
@@ -321,7 +336,7 @@ function reset(){
  keys={};heldClick=false;setVehicle(null);setFly(false);fx.reset();finish.air.reset()
  for(const view of Object.values(views))view.reset()
  if(tool===3)setFly(true)
- recordTime=0;extras=null;houses.reset();position();locate();initWorker()
+ climbLevel=0;recordTime=0;extras=null;houses.reset();position();locate();initWorker()
  renderer.shadowMap.needsUpdate=true;dirty=true;info('City rebuilt')
 }
 function showTools(){
@@ -386,6 +401,7 @@ function start(){
  frames=[];lastStat=last=performance.now();adaptive.reset()
  if(!ready||tape.active||$('sandbox').open||$('controls').open||$('cityMap').open)return
  document.body.classList.remove('titleOpen')
+ if(!hasPlayed&&nearest.kind==='pier')info('Break both teal columns, then walk up the fallen roof',4600)
  hasPlayed=true
  $('launch').firstElementChild.textContent='Resume'
  fx.unlock();canvas.focus();playing=true;showTools();send({pause:false});document.body.classList.add('play');previousInput=''
@@ -504,8 +520,12 @@ function loop(t){
  frame++;dirty=false
  // Keep short-lived debris on elapsed time even when presentation stalls.
  const delta=clamp(raw*.001,0,1)*(slow?.25:1)
+ const lastY=eye.y
  eye.lerp(target,1-Math.exp(-dt*54))
- const fov=(playing?66:55)+Math.max(0,1.38-camera.aspect)*29
+ // Ease the vertical snap on steps without delaying aim or horizontal motion.
+ if(!fly&&!driving&&target.y>lastY&&target.y-lastY<.82)
+  eye.y=lastY+(target.y-lastY)*(1-Math.exp(-dt*22))
+ const fov=(playing?70:62)+Math.max(0,1.38-camera.aspect)*29
  camera.fov+=(fov-camera.fov)*(1-Math.exp(-dt*6));camera.updateProjectionMatrix()
  camera.position.copy(eye);aim();if(driving)chase()
  if(playing){

@@ -58,7 +58,8 @@ for(const c of pieces){
 assert(rods>12&&bent>9)
 console.log('Foundry break, deformed vertices',bent,'rebar vertices',rods)
 s.travel(.32,3.18);step(30)
-const from=v().copy(s.player.translation()).add(v(0,.795,0)),down=v(0,-Math.sin(.99),-Math.cos(.99))
+const from=v().copy(s.player.translation()).add(v(0,.795,0)),down=v(0,-Math.sin(1.112),-Math.cos(1.112))
+assert(Math.abs(from.y-2.178)<.025,"player should stand on the plank floor")
 const floor=s.n[s.cast(from,down,3.35).id]
 assert(isPlankFloor(floor))
 s.fire(0,from,down);s.step()

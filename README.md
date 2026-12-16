@@ -4,6 +4,16 @@
 
 A desktop browser demolition sandbox. Pry a single brick out of a wall, tear open a shutter, or pull the supports out of a building and watch the roof come down. Turn on structural X-ray to see what is still holding together.
 
+## Roof climb · 5.6
+
+Start at North Quay or press **G → Roof climb**. Hammer the two closest teal columns in either order. Let the front edge land, then walk up the concrete to the gallery. Look left and right for the next two supports. Bring that span down to reach the upper deck at 7.29 m. Press **R** to rebuild the city.
+
+The rear beam holds the slab on a physics joint. Breaking the beam releases it. Other long, unbroken city decks can pivot on a surviving interior column. Debris and additional damage change the landing, and a severed or perforated deck can fall apart. X-ray identifies the supports and shows when the slab is still connected.
+
+Walk into low rubble to step over it. For a higher edge, move toward it and press **Space**. The climb checks headroom, the path forward and the landing. It stops if the support breaks.
+
+Run `npm run climb` to exercise 40 two-level climbs, including off-center hits, reversed order, different approach speeds and running into a falling slab. Each run checks physical contact, cut volume, descent and release of the lower beam.
+
 ## Performance · 5.5
 
 After a collapse, X-ray reuses the regular view's buffers and selects structural members and live fracture triangles separately. Dents keep their mesh across toggles. The renderer prepares damage shaders during loading, culls more street geometry per view and stages lightweight chip meshes during large bursts. Physics, structural cuts and chip movement start immediately. Some distant dents and cosmetic chips can appear over subsequent frames.
@@ -16,7 +26,7 @@ Press **P** for diagnostics. Press **Shift+P** after a hitch to download the las
 
 ### Run the gauntlet
 
-Use Node 24 and run `npm test` for regression tests or `npm run gauntlet` for a seeded run. With a second checkout of [5.4](https://github.com/TrentSterling/wreck/commit/8f585dc0877246f8a53a963c81b85e300b80a839), execute `node tests/gauntlet.mjs ../v54 > old.jsonl` and `node tests/gauntlet.mjs . > new.jsonl` from this checkout in separate processes. Compare with `node tests/compare.mjs old.jsonl -- new.jsonl`. To review the [eight recorded runs](tests/results/5.5), run `node tests/compare.mjs tests/results/5.5/5.4-*.jsonl -- tests/results/5.5/5.5-*.jsonl`.
+Use Node 24 and run `npm test` for regression tests or `npm run gauntlet` for a seeded run. Run `node tests/gauntlet.mjs . > first.jsonl` and `node tests/gauntlet.mjs . > second.jsonl` in separate processes. Compare with `node tests/compare.mjs first.jsonl -- second.jsonl`. Version 5.6 changes the city layout and collapse physics, so the older damage signatures will differ. To review the [eight recorded runs](tests/results/5.5), run `node tests/compare.mjs tests/results/5.5/5.4-*.jsonl -- tests/results/5.5/5.5-*.jsonl`.
 
 The harness runs 1,078 simulation ticks, 6,578 scenery props, gallery damage, crane and brick tests, five simultaneous street impacts, 24 X-ray toggles during rotation, a tornado, cooldown, replay and a reset. It checks cut errors, body and collider registries, instance slots and signatures of member damage, failed connections and body transforms. The comparison rejects mismatched checkpoints before reporting timings.
 
@@ -30,7 +40,7 @@ Use **H** for the saved Low power setting. Press **P** for main thread, sampled 
 
 ## North Quay · 5.3
 
-Start in the ferry hall at 251 Oak St. Keep the hammer aimed at the red tile column to expose the core, break the support and drop the gallery. Press **G** for the mural, ticket kiosk, glass canopy, waterfront and Foundry 5. The hall replaces one industrial lot in the 150-building map. The far shore, bridge and water are background scenery.
+Choose **G → Tile column** to enter the ferry hall at 251 Oak St. Keep the hammer aimed at the red tile column to expose the core, break the support and drop the gallery. Press **G** for the mural, ticket kiosk, glass canopy, waterfront and Foundry 5. The hall replaces one industrial lot in the 150-building map. The far shore, bridge and water are background scenery.
 
 A crater retains its original surface coordinates as it breaks into mobile fragments. Hammering a hole repeatedly widens its existing fracture. Tiled surfaces keep the glaze outside the breach and expose aggregate inside it. Detached groups use simplified collision shapes. Tiny secondary chips and dust use bounded visual pools.
 
@@ -40,7 +50,7 @@ Use a mouse and keyboard. Click inside the game to capture the mouse. Press **H*
 
 | Keys | Action |
 | --- | --- |
-| WASD, Shift, Space | Move, sprint, jump |
+| WASD, Shift, Space | Move, sprint, jump or climb a ledge |
 | 1, 2, 3 | Hammer, launcher, grabber |
 | Left click | Use selected tool |
 | G, V | City map, flight |

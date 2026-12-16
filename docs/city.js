@@ -1,4 +1,4 @@
-import {pier} from './pier.js'
+import {pier} from './pier.js?v=56'
 import {foundry} from './foundry.js'
 import {gantry} from './gantry.js'
 import {streetPlan,structural,utilities} from './blueprint.js'
@@ -30,7 +30,11 @@ export function* citySteps(){
   }
   const build=(kind==='ranch'||kind==='villa')?buildCottage:buildUrban
   if(kind==='foundry')foundry(add,link)
-  else if(kind==='pier')pier(add,link)
+  else if(kind==='pier')pier(add,link,(slab,seat,posts,nose,level,anchors)=>{
+   nodes[slab].span={seat,posts,nose,level}
+   for(const i of [seat,...anchors])nodes[i].reinforced=true
+   for(const i of posts)nodes[i].tier=level
+  })
   else if(kind==='gantry')gantry(add,link)
   else build(kind,seed,add,link)
   utilities(nodes,add,link)

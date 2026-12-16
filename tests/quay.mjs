@@ -69,7 +69,7 @@ try{
  const plank=[...s.bodies.values()].find(b=>b.ids.length>1&&b.ids.every(i=>s.n[i].parent===kiosk.p.id))
  assert(plank&&plank.ids.every(i=>s.n[i].y<kiosk.eye.y))
  assert.equal(plank.rb.numColliders(),1)
- const canopy=jump(1.37,-5.03,1.29,1.52,'glass','glass')
+ const canopy=jump(4.47,-5.03,1.29,1.52,'glass','glass')
  assert(canopy.p.h<.065&&canopy.p.y>3.8)
  canopy.strike()
  const glass=s.changes.filter(([op,p])=>op==='extra'&&p.parent===canopy.p.id).map(c=>c[1])

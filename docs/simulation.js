@@ -1,3 +1,4 @@
+import {Traversal} from './traversal.js?v=56'
 import {rigidWorld} from './rigid-world.js'
 import {Masonry} from './masonry.js'
 import {Impact} from './impact.js?v=55'
@@ -62,7 +63,9 @@ export class Simulation{
   this.cap=this.world.createCollider(R.ColliderDesc.capsule(.53,.29).setCollisionGroups(0x00020005),this.player)
   this.controller=this.world.createCharacterController(.023)
   this.controller.setApplyImpulsesToDynamicBodies(true);this.controller.setCharacterMass(85)
-  this.controller.enableAutostep(.32,.16,false);this.controller.enableSnapToGround(.25)
+  this.walk=new Traversal(this)
+  this.controller.enableAutostep(.49,.14,true);this.controller.enableSnapToGround(.37)
+  this.controller.setMaxSlopeClimbAngle(.98);this.controller.setMinSlopeSlideAngle(1.02)
   this.world.step(this.queue)
  }
  // Keep the connectivity graph for the entire city. Only nearby lots need
@@ -105,7 +108,7 @@ export class Simulation{
   }
  }
  travel(x,z){
-  this.held=null;this.vert=0;this.input.move=[0,0];this.input.jump=false
+  this.walk.reset();this.held=null;this.vert=0;this.input.move=[0,0];this.input.jump=false
   this.stream(x,z,32)
   this.player.setTranslation({x,y:.98,z},true)
   this.player.setNextKinematicTranslation({x,y:.98,z})
@@ -117,11 +120,15 @@ export class Simulation{
   const {w,h,d,id}=p,small=p.faces?p.volume<.012:(w*h*d<.032&&!p.core&&(!g||g.ids.length===1))
   let at=pos(p)
   if(g)at.sub(g.center)
-  const scale=p.clay?.485:g ? (p.faces?.365:.455) : .497
+  // Keep the visible rim of a walking surface within a few cm of its
+  // contact shape, including after it separates into a mobile compound.
+  const deck=g&&p.core&&(p.role==='floor'||p.role==='roof')&&Math.min(w,d)>.52
+  if(deck)g.deck=true
+  const scale=p.clay?.485:deck?.497:g ? (p.faces?.365:.455) : .497
   let hull=null
   if(!g&&this.damage.surfaces.has(id))hull=this.damage.collider(id)
   if(p.hull&&(!g||(!small&&g.ids.length===1))){
-   const factor=g?.956:.998
+   const factor=deck?.994:g?.956:.998
    const corners=new Float32Array(p.hull.length)
    for(let k=0;k<corners.length;k++)corners[k]=p.hull[k]*factor
    hull=R.ColliderDesc.convexHull(corners)
@@ -488,6 +495,7 @@ export class Simulation{
    else this.create(ids,kick)
   }
   this.collapse?.assess(h,kick)
+  if(this.collapse?.spans?.size)this.collapse.bindSpans()
  }
  hitMember(id,point,damage,force=1){
   if(!(id>=0&&id<this.base)||this.graph.gone[id])return false
@@ -762,16 +770,11 @@ export class Simulation{
   const p=this.n[ray.id],i=p.anchored?p.parent:ray.id,g=this.owners[ray.id],a=this.graph
   let count=0
   if(i<this.base)a.each(i,j=>{if(this.n[j].core)count++})
-  return {id:i,range:ray.distance,role:p.role,mat:p.mat,links:count,loose:!!g,strain:this.strain.has(i),health:g||i>=this.base?0:Math.max(0,Math.round(100*a.hp[i]/a.capacity[i]))}
+  return {id:i,range:ray.distance,pinned:this.collapse?.spans.has(i),role:p.role,mat:p.mat,links:count,loose:!!g,strain:this.strain.has(i),health:g||i>=this.base?0:Math.max(0,Math.round(100*a.hp[i]/a.capacity[i]))}
  }
  move(){
-  const {move:[x,z],jump,dir,lift=0,fly=false}=this.input
-  const c=this.controller
-  this.vert=fly?lift:c.computedGrounded()?(jump?5.65:-.45):Math.max(-18,this.vert-12*dt)
-  this.input.jump=false
-  const t=this.player.translation()
-  let d=vec(x*dt,this.vert*dt,z*dt)
-  if(!fly){c.computeColliderMovement(this.cap,d,undefined,0x00020005);d=c.computedMovement()}
+  const {dir}=this.input
+  const t=this.player.translation(),d=this.walk.move(t)
   if(this.plan.sites&&(this.tick%12===0||this.tick===1))this.stream(t.x,t.z,32)
   this.player.setNextKinematicTranslation(vec(clamp(t.x+d.x,-153,153),clamp(t.y+d.y,.82,74),clamp(t.z+d.z,-155,131)))
   if(this.held&&!this.held.rb.isValid())this.held=null
@@ -784,7 +787,7 @@ export class Simulation{
   this.tick++
   if(this.glazing?.falling?.size)stepGlazing(this)
   if(!this.fleet?.driving)this.move()
-  else if(this.tick%10===0){const t=this.player.translation();this.stream(t.x,t.z,34)}
+  else {this.walk.reset();if(this.tick%10===0){const t=this.player.translation();this.stream(t.x,t.z,34)}}
   this.features?.step()
   for(let i=this.rockets.length-1;i>=0;i--){
    const r=this.rockets[i]
@@ -824,7 +827,7 @@ export class Simulation{
   if(collisions.length&&this.bodies.has(collisions[0].id)&&collisions[0].ids.length===1&&this.n[collisions[1]].shape!=='ball'){
    let [g,i]=collisions
    if(best/Math.max(1,g.rb.mass())>40&&this.tick%3===0)this.emit('impact',pos(this.colliders[i].translation()),this.n[i],Math.min(1,best/7000))
-   if(best/Math.max(1,g.rb.mass())>140&&best>2000){
+   if(!g.rb.bearing&&best/Math.max(1,g.rb.mass())>140&&best>2000){
     const p=this.n[i]
     if(this.tick%4===0)this.emit('gibs',pos(this.colliders[i].translation()),p,Math.min(1,best/6800))
     if(p.mat==='glass'&&!p.faces&&Math.max(p.w,p.h,p.d)>.78)this.breakMoving(g,i,{p:pos(this.colliders[i].translation()),force:1.25},'impact')
@@ -852,7 +855,7 @@ export class Simulation{
     // Native contact islands decide sleep. Never suspend slow or falling pieces
     // in open air, and wake a supported island when its support is removed.
     if(t.y< -4||(!g.clay&&g.small&&age>270&&this.bodies.size>250)||
-       (!g.clay&&age>420&&sleep&&this.bodies.size>620&&g.ids.length<5)){
+       (!g.clay&&!g.deck&&age>420&&sleep&&this.bodies.size>620&&g.ids.length<5)){
      if(t.y< -4){this.release(g);for(const i of g.ids)this.hide(i)}
      else this.offload(g,sleep)
      continue

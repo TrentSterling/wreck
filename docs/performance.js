@@ -66,12 +66,12 @@ export function frameHistory(capacity=1800){
     const k=j%capacity*width
     frames.push(Array.from(buf.subarray(k,k+width),n=>Number.isFinite(n)?Math.round(n*100)/100:null))
    }
-   return {version:'5.5',columns,frames}
+   return {version:'5.6',columns,frames}
   },
   download(){
    const a=document.createElement('a')
    const url=URL.createObjectURL(new Blob([JSON.stringify(this.dump())],{type:'application/json'}))
-   a.href=url;a.download='wreck-5.5-frames.json';a.click()
+   a.href=url;a.download='wreck-5.6-frames.json';a.click()
    setTimeout(()=>URL.revokeObjectURL(url),30000)
   }
  }

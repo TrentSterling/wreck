@@ -1,5 +1,6 @@
 import {Euler,Quaternion,Vector3} from './three.core.js'
-import {isPanel} from './simulation.js?v=55'
+import {isPanel} from './simulation.js?v=56'
+import R from './rapier.mjs'
 
 const point=p=>new Vector3(p.x,p.y,p.z)
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
@@ -18,6 +19,7 @@ export class Collapse{
   this.creaks=new Int32Array(sim.plan.lots.length).fill(-90)
   this.failures=0;this.impacts=0
   this.nextPuncture=0
+  this.spans=new Map()
  }
  snapshot(){return {straining:this.s.strain.size,failures:this.failures,impacts:this.impacts}}
  assess(h,kick){
@@ -25,12 +27,15 @@ export class Collapse{
   for(const id of g.gravity[h]){
    if(g.gone[id])continue
    const p=s.n[id],seats=g.seats[id],bearings=g.engaged[id]
+   // On wide reinforced decks the two outboard columns share the
+   // cantilever load. Either column plus the rear seat can hold it.
+   if(p.span&&bearings>=2)continue
    const intact=clamp(g.hp[id]/g.capacity[id],0,1)
    const loadRatio=load[id]/Math.max(.02,s.rest[id])
    const column=p.h>Math.max(p.w,p.d)
    // Compression rises on the remaining columns. A beam that has lost
    // one end also has to resist bending, even at its original dead load.
-   const reserve=column?1.70:1.91
+   const reserve=p.tier?3.35:p.reinforced?2.3:column?1.70:1.91
    let demand=loadRatio/(reserve*(.49+.51*intact))
    if(seats>bearings){
     const span=column?p.h:Math.max(p.w,p.d)
@@ -39,8 +44,8 @@ export class Collapse{
     const bend=(1-bearings/seats)*(.75+span*.19+loaded*1.13)/(.53+.47*intact)
     demand=Math.max(demand,bearings?bend:1.66+loaded)
    }
-   // Detours through a neighbouring frame cannot support a long overhang
-   // indefinitely. Localize this to the bay that lost a seat.
+   // A single inner column cannot hold an entire projecting roof bay.
+   if(p.role==='roof'&&seats===2&&this.pivot(id)!==undefined)demand=Math.max(1.24,demand)
    if(!bearings&&g.dist[id]-g.initial[id]>2)demand=Math.max(demand,1.28)
    const f=this.bending.get(id)
    if(demand<1){
@@ -65,6 +70,22 @@ export class Collapse{
    }
   }
  }
+ // Long, uncut urban decks can hang from an intact inner column
+ // after the facade beam goes. Check actual supports, never a map trigger.
+ pivot(id){
+  const s=this.s,p=s.n[id],g=s.graph
+  if(g.engaged[id]!==1||s.removed.has(id)||s.rims.has(id))return
+  if(!p.span&&(!(p.role==='roof'||p.role==='floor')||p.rx||p.rz||
+     p.d<4.5||p.w<2.5||p.w>p.d||g.seats[id]!==2||p.mat==='wood'))return
+  let seat
+  g.each(id,v=>{
+   if(g.gone[v]||s.removed.has(v))return
+   const q=s.n[v]
+   if(p.span?v===p.span.seat:q.core&&q.role==='frame'&&q.y<p.y&&q.h>1.6&&q.h<p.d*.82&&
+      Math.abs(q.y+q.h*.5-p.y+p.h*.5)<.07&&Math.abs(Math.abs(q.z-p.z)-p.d*.5)<.25)seat=v
+  })
+  return seat
+ }
  yield(id,kick,column,duration){
   const s=this.s,p=s.n[id],g=s.graph
   // Tip toward the failed seat, or away from surviving bearings.
@@ -80,6 +101,10 @@ export class Collapse{
   const d=Math.hypot(dx,dz)
   dx/=d;dz/=d
   const extent=column?p.h:Math.max(p.w,p.d)
+  const seat=this.pivot(id)
+  if(seat!==undefined){
+   dx=0;dz=Math.sign(p.z-s.n[seat].z)
+  }
   const tilt=clamp(.42/Math.max(1,extent),.048,.14)
   // Door leaves, shingles, fascia and glazing follow their parent through
   // the bend. Don't drag other structural bays or multiple-anchor panels.
@@ -91,7 +116,7 @@ export class Collapse{
      ids.push(v)
    })
   }
-  return {id,ids,dx,dz,column,extent,tilt,start:s.tick,end:s.tick+duration,progress:0}
+  return {id,ids,dx,dz,column,extent,tilt,seat,start:s.tick,end:s.tick+duration,progress:0}
  }
  bend(f,t){
   const s=this.s,p=s.n[f.id]
@@ -100,12 +125,16 @@ export class Collapse{
   const rx=angle*f.dz,rz=-angle*f.dx
   const q=dq.setFromEuler(angles.set(rx,0,rz))
   const lean=f.column?Math.sin(angle)*f.extent*.45:0
-  const drop=f.column?amount*.09:Math.sin(angle)*f.extent*.45
+  const drop=f.column?amount*.09:Math.sin(angle)*f.extent*(f.seat!==undefined ? .5 : .45)
   for(const id of f.ids){
    if(s.graph.gone[id]||s.removed.has(id))continue
    const n=s.n[id]
    const offset=at.copy(n).sub(p).applyQuaternion(q).add(p).sub(n)
    const pose=[offset.x+lean*f.dx,offset.y-drop,offset.z+lean*f.dz,rx,rz]
+   if(f.seat!==undefined){
+    pose[1]+=(Math.cos(angle)-1)*p.h*.5
+    pose[2]+=f.dz*((Math.cos(angle)-1)*p.d+Math.sin(angle)*p.h)*.5
+   }
    this.poses.set(id,pose)
    s.changes.push(['sag',id,pose])
    const c=s.colliders[id]
@@ -145,7 +174,24 @@ export class Collapse{
  // contact points into one strike, retaining the harder blow.
  impact(id,pt,force,mass,from,to){
   const s=this.s
-  if(!(id>=0&&id<s.base&&mass>1&&force>3000)||s.graph.gone[id]||this.lockout[id]>s.tick)return
+  if(!(id>=0&&id<s.base&&mass>1&&force>3000)||s.graph.gone[id])return
+  // A trapped fragment can report a huge normal force every tick. Only
+  // the first impact counts until the fragment separates and hits again.
+  if(from){
+   const g=s.owners[s.byHandle.get(from.handle)]
+   if(g){
+    const touches=g.touches??=new Map()
+    const last=touches.get(id)
+    if(last&&s.tick-last.at<5){
+     last.at=s.tick
+     if(last.start!==s.tick)return
+    }else{
+     if(touches.size>=12)touches.delete(touches.keys().next().value)
+     touches.set(id,{start:s.tick,at:s.tick})
+    }
+   }
+  }
+  if(this.lockout[id]>s.tick)return
   const dv=force/(mass*60),p=s.n[id]
   if(dv<1.45||p.role==='foundation'||(s.removed.has(id)&&!s.masonry.walls.has(id)&&!(s.rims.has(id)&&isPanel(p))))return
   const damage=clamp((Math.min(dv,16)-.95)*Math.sqrt(mass)*.91,0,245)
@@ -158,7 +204,92 @@ export class Collapse{
   })
   this.contacts.set(id,{id,pt:point(pt||from?.translation()||p),damage})
  }
+ // A remaining bearing can take shear while the slab rotates. The anchor
+ // belongs to an actual member. Its loss releases the joint immediately.
+ // Never attach a slab that was perforated or shattered into independent cells.
+ fold(id){
+  const s=this.s,p=s.n[id],g=s.graph
+  const seat=this.pivot(id)
+  if(seat===undefined)return false
+  const sign=Math.sign(p.z-s.n[seat].z)
+  const at=point(p)
+  at.z-=sign*p.d*.5;at.y-=p.h*.5
+  g.each(id,(v,e)=>{if(s.n[v].core)g.cut(e)})
+  this.spans.set(id,{id,seat,at,sign,body:null,joint:null,hit:false})
+  return true
+ }
+ bindSpans(){
+  const s=this.s
+  for(const [id,f] of this.spans){
+   const g=s.owners[id]
+   if(!g||s.graph.gone[f.seat]||s.removed.has(f.seat)||s.removed.has(id)){
+    if(f.joint?.isValid())s.world.removeImpulseJoint(f.joint,true)
+    if(f.body?.isValid())f.body.bearing=false
+    this.spans.delete(id)
+    continue
+   }
+   if(f.body===g.rb)continue
+   // Rebuild the pin if a light, fascia or other child breaks away.
+   // The body's local origin changes every time the compound splits.
+   const axis={x:1,y:0,z:0},a=point(f.at).sub(g.center)
+   const desc=R.JointData.revolute(f.at,a,axis)
+   this.anchor??=s.world.createRigidBody(R.RigidBodyDesc.fixed())
+   f.joint=s.world.createImpulseJoint(desc,this.anchor,g.rb,true)
+   f.body=g.rb;g.rb.bearing=true
+  }
+ }
+ // A several-ton deck can crush loose chunks under its leading edge.
+ // Query actual solver contacts, then fracture outside the Rapier callback.
+ crush(f,g){
+  const s=this.s,hits=new Map()
+  for(const id of g.ids){
+   const c=s.colliders[id]
+   if(!c)continue
+   s.world.contactPairsWith(c,o=>{
+    const i=s.byHandle.get(o.handle),chunk=s.owners[i]
+    if(!chunk||chunk===g||chunk===s.held||chunk.deck||chunk.rb.mass()>g.rb.mass()*.21)return
+    const n=s.n[i]
+    if(!n.faces||n.generation>=3||hits.has(chunk))return
+    s.world.contactPair(c,o,m=>{
+     if(!m.numSolverContacts())return
+     const pt=point(m.solverContactPoint(0))
+     if(pt.y<f.at.y-.5&&pt.y>=o.translation().y-.03)hits.set(chunk,{i,pt})
+    })
+   })
+  }
+  let count=0
+  for(const [chunk,{i,pt}] of hits){
+   if(s.breakMoving(chunk,i,{p:pt,force:2.5},'impact')&&++count===4)break
+  }
+ }
+ landings(){
+  const s=this.s
+  this.bindSpans()
+  for(const f of this.spans.values()){
+   if(f.hit)continue
+   const p=s.n[f.id],g=s.owners[f.id],c=s.colliders[f.id]
+   const speed=f.sign*g.rb.angvel().x
+   if((f.speed||0)>.48&&speed<f.speed*.58){
+    f.hit=true
+    const edge=point(c.translation()).add(new Vector3(0,0,f.sign*p.d*.5).applyQuaternion(c.rotation()))
+    s.emit('rumble',edge,p,.96);s.emit('fray',edge,p,1)
+    // The leading edge takes the landing. Keep the chips in slab space
+    // so that if the bearing breaks the damage travels with the roof.
+    const side=f.sign*g.rb.angvel().z>0?1:-1
+    for(const x of [-.37,.08,.41]){
+     const scar=new Vector3(x*p.w*side,p.h*.5,-f.sign*.064).applyQuaternion(c.rotation()).add(edge)
+     s.damage.imprint(p,scar,.88,g,x===.08?.43:.32)
+    }
+    this.crush(f,g)
+    const lip=p.span?.nose
+    if(lip!=null&&s.owners[lip]===g)s.breakMoving(g,lip,{p:edge,force:1.12},'impact')
+    this.bindSpans()
+   }
+   f.speed=speed
+  }
+ }
  step(){
+  if(this.spans.size)this.landings()
   if(!this.contacts.size&&!this.bending.size)return
   const s=this.s,t=s.tick,g=s.graph
   const dirty=new Map()
@@ -216,7 +347,10 @@ export class Collapse{
    }
    const p=s.n[id],pt=point(p),kick={p:pt,force:.44}
    s.ensureLot(p.lot)
-   if(cuts>0&&Math.max(p.w,p.h,p.d)>.9){
+   if(this.fold(id)){
+    // Hand over at the current pose without a second impact impulse.
+    kick.force=0
+   }else if(cuts>0&&Math.max(p.w,p.h,p.d)>.9){
     s.breakStatic(id,kick,true);cuts--
    }else{
     // Under heavy load release a whole bay with its cladding instead
