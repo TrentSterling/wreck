@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#191d20"><title>WRECK ESTATE 6.0.1 · Faultline</title><link rel="stylesheet" href="./style.css?v=60">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#191d20"><title>WRECK ESTATE 6.0.2 · Faultline</title><link rel="stylesheet" href="./style.css?v=60">
 <meta name="description" content="Pry loose a brick, split floorboards, or bring down a city block in a first-person demolition sandbox. Play in a desktop browser with a mouse and keyboard.">
 <link rel="canonical" href="https://tront.xyz/wreck/faultline/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tront">
-<meta property="og:title" content="WRECK ESTATE 6.0.1 · Faultline">
+<meta property="og:title" content="WRECK ESTATE 6.0.2 · Faultline">
 <meta property="og:description" content="Pry loose a brick, split floorboards, or bring down a city block in a first-person demolition sandbox. Play in a desktop browser with a mouse and keyboard.">
 <meta property="og:url" content="https://tront.xyz/wreck/faultline/">
 <meta property="og:image" content="https://tront.xyz/wreck/faultline/social.jpg">
@@ -25,7 +25,7 @@
    <button id="guide">Controls</button><button id="about">Credits</button>
   </div>
  </div>
- <div class="titleFoot"><a href="https://tront.xyz/">tront.xyz ↗</a><span>V6.0.1 · Faultline</span></div>
+ <div class="titleFoot"><a href="https://tront.xyz/">tront.xyz ↗</a><span>V6.0.2 · Faultline</span></div>
 </section>
 <dialog id="credits" aria-labelledby="creditsHeading">
  <div class="row"><h2 id="creditsHeading">Credits</h2><button id="closeCredits" aria-label="Close credits">×</button></div>
@@ -125,5 +125,50 @@
  <button id="prof">Show performance stats</button>
 </dialog>
 <div id="boot" style="display:none" role="alert"></div>
-<script type="module" src="./game.js?v=61"></script>
+<script type="module">
+const bundles=["./dist/game.js?v=df14ba334786285d","./dist/worker.js?v=aa749fd395e180c1"]
+const label=document.querySelector('#launch span'),notice=document.getElementById('boot')
+let failed=false
+function fail(error){
+ if(failed)return
+ failed=true
+ console.error(error)
+ const retry=document.createElement('button')
+ retry.textContent='Retry loading'
+ retry.onclick=()=>location.reload()
+ notice.style.cssText='display:flex;z-index:100;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#07121eef;font:20px UI,sans-serif'
+ notice.replaceChildren('Wreck Estate could not start',String(error.message||error).slice(0,180),retry)
+ retry.focus()
+}
+window.wreckFailure=fail
+async function getScript(path){
+ const url=new URL(path,location.href)
+ for(let attempt=0;attempt<3;attempt++){
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),30000)
+  try{
+   const response=await fetch(url,{signal:controller.signal,cache:attempt?'reload':'default'})
+   if(!response.ok)throw Error('HTTP '+response.status)
+   const blob=await response.blob()
+   if(!blob.size||/text\/html/i.test(blob.type))throw Error('Invalid file')
+   return URL.createObjectURL(new Blob([blob],{type:'text/javascript'}))
+  }catch(e){
+   if(attempt===2)throw Error(url.pathname.split('/').pop()+' · '+e.message)
+   label.textContent='Retrying download…'
+   await new Promise(resolve=>setTimeout(resolve,450*(attempt+1)))
+   url.searchParams.set('retry',Date.now())
+  }finally{clearTimeout(timer)}
+ }
+}
+try{
+ label.textContent='Loading game…'
+ const [app,physics]=await Promise.all(bundles.map(getScript))
+ window.wreckPhysics=physics
+ try{await import(app)}finally{
+  URL.revokeObjectURL(app)
+  URL.revokeObjectURL(physics)
+ }
+}catch(e){fail(e)}
+</script>
+
 </body></html>

@@ -18,7 +18,7 @@ import {makeFinish,adaptiveQuality} from './finish.js?v=60'
 import {makeHands,HAMMER_CYCLE,HAMMER_CONTACT} from './hands.js'
 import {makeFX} from './effects.js?v=61'
 const $=id=>document.getElementById(id),V=(...a)=>new T.Vector3(...a),clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
-const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=61',import.meta.url),{type:'module'})
+const canvas=$('view'),worker=new Worker(window.wreckPhysics||new URL('./worker.js?v=61',import.meta.url),{type:'module'})
 let initial,workerStats=[],startupMs=0
 worker.onmessage=({data})=>{if(data.error)fail(data.error);else initial=data}
 worker.onerror=e=>fail(e.message||'Simulation failed to load')
@@ -64,7 +64,7 @@ function resize(){
 }
 function send(o){worker.postMessage({...o,epoch})}
 function info(t,ms=1300){$('toast').textContent=t;$('toast').style.opacity=1;clearTimeout(toastId);toastId=setTimeout(()=>$('toast').style.opacity=0,ms)}
-function fail(t){$('boot').style.display='flex';$('boot').style.fontSize='24px';$('boot').textContent=t}
+function fail(t){if(window.wreckFailure)return window.wreckFailure(t);$('boot').style.display='flex';$('boot').style.fontSize='24px';$('boot').textContent=t}
 worker.onerror=e=>fail('Simulation failed to load. '+(e.message||'Reload the game.'))
 await phase('Laying streets')
 const scenery=await drain(buildStreetSteps(scene,(...args)=>boxes.push(args)))
