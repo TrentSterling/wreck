@@ -6,6 +6,8 @@ A desktop browser demolition sandbox. Pry a single brick out of a wall, tear ope
 
 ## [Faultline · 6.0 playtest](https://tront.xyz/wreck/faultline/)
 
+**6.0.2** bundles all runtime JavaScript into two downloads with automatic retries. Run `npm ci` and `npm run build` after editing game sources. Commit both files under `docs/dist/` and the updated `docs/index.html`. The capture tool still stages unbundled sources. To exercise startup under simulated HTTP 503s, serve docs locally and run `node tests/startup.cjs http://127.0.0.1:8080/` with Playwright and Chromium installed.
+
 **6.0.1** fixes [North Quay after the roof drops](tests/fallen-deck.jpg). Hammer the inclined concrete and hit the opening again to widen it. The deck keeps its joint and carries the perimeter as a compound with individual collision hulls. A cut exceeding 140 colliders on the body is declined. Press **P** to see the latest hammer time in the physics worker.
 
 

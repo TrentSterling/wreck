@@ -82,6 +82,9 @@ export async function stage(destination){
   if(!marker.test(source))throw Error('Capture hook no longer matches '+file)
   await writeFile(path,seed+source.replace(marker,replacement))
  }
+ // Capture instruments the original modules, bypassing release bundles.
+ const html=join(destination,'index.html')
+ await writeFile(html,(await readFile(html,'utf8')).replace(/<script type="module">[\s\S]*?<\/script>/,'<script type="module" src="./game.js"></script>'))
  await inject('worker.js',/if\(!sim\|\|epoch!==d.epoch\)return/,'$&'+tick)
  await inject('game.js',/requestAnimationFrame\(loop\)\s*$/,photo)
 }
