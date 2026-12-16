@@ -1,11 +1,11 @@
 import {splitPane} from './pane.js'
-import {damageView} from './scars.js'
-import {brickRenderer} from './brick-view.js'
-import {brickRain} from './brick-rain.js'
+import {damageView} from './scars.js?v=55'
+import {brickRenderer} from './brick-view.js?v=55'
+import {brickRain} from './brick-rain.js?v=55'
 import {courses} from './courses.js'
-import {Tape} from './tape.js'
+import {Tape} from './tape.js?v=55'
 import * as T from './three.module.js'
-import {shardRenderer} from './shard-render.js?v=54'
+import {shardRenderer} from './shard-render.js?v=55'
 import {materialSteps} from './materials.js?v=54'
 import {isPlankFloor,boardCount} from './fracture.js'
 const V=(...v)=>new T.Vector3(...v), M=()=>new T.Matrix4(), Q=()=>new T.Quaternion()
@@ -25,11 +25,31 @@ export async function buildRendererAsync(scene,plan,yieldFn){
 function* build(scene,plan){
  const mats=yield* materialSteps(),geo=new T.BoxGeometry(),batches={},byId=[],dirty=new Set(),moving=new Map(),groups=new Map()
  yield
- const scars=damageView(scene,mats)
+ const scars=damageView(scene,mats),dents=new Set(),pending=new Set()
+ // Dent revisions are authoritative immediately. Coalesce between snapshots,
+ // keep the previous visual until its replacement is complete, and give
+ // direct, close impacts priority over the far side of a collapsing block.
+ function finishDents(camera){
+  if(!dents.size)return
+  const eye=camera.position,start=performance.now()
+  const finish=a=>{
+   dents.delete(a)
+   if(!a.hidden&&a.idx>=0)bake(a)
+  }
+  if(dents.size>3&&!tape.active)for(const a of dents){
+   const e=a.current.elements
+   if((e[12]-eye.x)**2+(e[13]-eye.y)**2+(e[14]-eye.z)**2<36)finish(a)
+  }
+  for(const a of dents){
+   finish(a)
+   if(!tape.active&&performance.now()-start>3.5)break
+  }
+ }
  const shards=shardRenderer(scene,mats),bricks=brickRenderer(scene,mats,plan.nodes),walls=new Map(),detail=new Map()
  yield
  const tape=new Tape((a,tint)=>{
-  if(a.idx<0&&!a.shard&&!a.hidden){repack=true;changedLots.add(a.p.lot)}
+  if(a.p.core)scanDirty=pinsDirty=true
+  if(!a.shard&&(a.idx<0)!==!!a.hidden){repack=true;changedLots.add(a.p.lot)}
   bake(a,tint)
  },a=>{
   const pool=a.shard.clay?bricks:shards
@@ -43,6 +63,25 @@ function* build(scene,plan){
  const view=V(),spinQ=Q(),axisUp=V(0,1,0),direction=V()
  const settled=[],decks=new Map(),beds=new Map()
  let elapsedTime=0,checkDeck=false,trimAt=0
+ // The world pose rotates around the body's fixed centre. Fold the
+ // translation into that rotation and skip both constant affine rows.
+ function transform(g,p,q){
+  const e=temp.compose(p,q,unit).elements,o=g.off.elements
+  e[12]+=e[0]*o[12]+e[4]*o[13]+e[8]*o[14]
+  e[13]+=e[1]*o[12]+e[5]*o[13]+e[9]*o[14]
+  e[14]+=e[2]*o[12]+e[6]*o[13]+e[10]*o[14]
+  for(const a of g.items){
+   const m=a.current.elements,b=a.rest.elements
+   for(let k=0;k<16;k+=4){
+    const x=b[k],y=b[k+1],z=b[k+2]
+    m[k]=e[0]*x+e[4]*y+e[8]*z
+    m[k+1]=e[1]*x+e[5]*y+e[9]*z
+    m[k+2]=e[2]*x+e[6]*y+e[10]*z
+   }
+   m[12]+=e[12];m[13]+=e[13];m[14]+=e[14]
+   tape.mark(a);bake(a)
+  }
+ }
  const tileKey=(x,z)=>Math.floor(x/3)*4096+Math.floor(z/3)
  // Static broad phase for lightweight rubble. The support IDs are checked
  // against the current structure at contact and when a deck comes loose.
@@ -58,12 +97,26 @@ function* build(scene,plan){
  let visible=0,repack=true
  const changedLots=new Set(),movingLots=new Set()
  const lotBatches=plan.lots.map(()=>[])
+ const coreLots=plan.lots.map(()=>[])
+ const structure=new T.InstancedMesh(geo,new T.MeshBasicMaterial(),Math.max(1,plan.nodes.reduce((n,p)=>n+(p.core?1:0),0)))
+ structure.name='X-ray structural frame'
+ structure.instanceMatrix.setUsage(T.DynamicDrawUsage)
+ structure.instanceColor=new T.InstancedBufferAttribute(new Float32Array(structure.instanceMatrix.count*3),3).setUsage(T.DynamicDrawUsage)
+ structure.count=0;structure.visible=false;structure.frustumCulled=false
+ scene.add(structure)
+ const scanLevels=new Int8Array(plan.lots.length)
+ let scanGeneration=0,scanDirty=true,pinsDirty=true,scanChanged=false
  const lotEdges=plan.lots.map(()=>[])
  for(let i=0;i<plan.edges.length;i+=2)lotEdges[plan.nodes[plan.edges[i]].lot].push(i)
  yield
  const jointCache=new Map()
  const ice=new T.Color(0xb8eeff),foot=new T.Color(0x6585ba),loaded=new T.Color(0xff4326),loose=new T.Color(0xff9644)
- const tint0=new T.Color(),sockets=[]
+ const colors=new Map(),sockets=[]
+ function pigment(rgb){
+  let c=colors.get(rgb)
+  if(!c){c=new T.Color(rgb);colors.set(rgb,c)}
+  return c
+ }
  const pinMat=new T.MeshBasicMaterial({color:0x42fff4,depthTest:true,toneMapped:false})
  pinMat.onBeforeCompile=s=>{
   s.vertexShader=s.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
@@ -90,18 +143,40 @@ function* build(scene,plan){
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(mesh);batches[k]=mesh
  }
- function put(p,detached=false,preview=false){
-  const shard=p.clay?bricks.add(p):p.faces?shards.add(p):null
+ // In a burst, prioritize permanent cuts and active rigid bodies. A
+ // lightweight chip keeps its exact faces and is integrated from tick zero.
+ // Mesh writes for the largest bursts can span several presentation frames.
+ function stageChips(){
+  if(!pending.size)return
+  const start=performance.now()
+  let done=0
+  for(const a of pending){
+   pending.delete(a)
+   if(a.hidden)continue
+   a.shard=shards.add(a.p);a.p.faces=true
+   bake(a,true)
+   if(!tape.active&&++done>=96&&!(done%16)&&performance.now()-start>2.5)break
+  }
+ }
+ function put(p,detached=false,preview=false,wait=false){
+  const shard=wait?{waiting:true}:p.clay?bricks.add(p):p.faces?shards.add(p):null
   const mesh=shard?null:batches[p.mat],idx=-1
-  if(shard&&!p.clay)p.faces=true
+  if(shard&&!p.clay&&!wait)p.faces=true
   const q=p.r?Q().copy(p.r):Q().setFromEuler(new T.Euler(p.rx,0,p.rz))
   const rest=M().compose(V(p.x,p.y,p.z),q,shard&&!p.clay?unit:V(p.w,p.h,p.d))
   const dim=p.w*p.d*p.h
   const lod=p.core||p.mat==='glass'||p.role==='skin'||dim>.055?3:dim>.013?2:1
   const boards=!shard&&isPlankFloor(p)?boardCount(p):0
-  const item={mesh,idx,shard,rest,current:rest,p,hidden:false,detached,stressed:false,lod,boards}
+  const item={mesh,idx,scanIdx:-1,shard,rest,current:rest,p,hidden:false,detached,stressed:false,lod,boards,pendingToken:null,mergeToken:null,mergeSlot:0,visitToken:null,record:null,refs:0}
   if(p.id>=0)byId[p.id]=item
-  if(shard){if(!preview){tape.mark(item);extras.add(item)}bake(item,true)}else lotBatches[p.lot].push(item)
+  if(shard){
+   if(!preview){tape.mark(item);if(p.clay&&p.core)extras.add(item)}
+   if(wait)pending.add(item)
+   else bake(item,true)
+  }else{
+   lotBatches[p.lot].push(item)
+   if(p.core)coreLots[p.lot].push(item)
+  }
   return item
  }
  // Up close the brick faces already have their individual profiles before
@@ -121,7 +196,7 @@ function* build(scene,plan){
   if(!repack&&c.distanceToSquared(lastDetail)<.16)return
   lastDetail.copy(c)
   const candidates=[]
-  if(!xray&&!tape.active)for(const p of facades){
+  if(!tape.active)for(const p of facades){
    const a=byId[p.id]
    if(levels[p.lot]!==1||a.hidden||a.detached||a.current!==a.rest)continue
    const x=Math.max(0,Math.abs(c.x-p.x)-p.w*.5),z=Math.max(0,Math.abs(c.z-p.z)-p.d*.5)
@@ -152,7 +227,7 @@ function* build(scene,plan){
     detail.delete(id)
     for(let i=0;i<panel.length;i++){
      const a=panel[i]
-     if(live[i]){extras.add(a);tape.mark(a)}
+     if(live[i]){if(a.p.core)extras.add(a);tape.mark(a)}
      else{bricks.set(a.shard,a.current,null,true,true);panel[i]=null}
     }
    }else panel=cells(id,live,false)
@@ -181,22 +256,54 @@ function* build(scene,plan){
   panel.culled=culled
   for(const a of panel)if(a)bake(a)
  }
+ const scanTint=a=>a.detached?loose:a.stressed?loaded:a.p.role==='foundation'?foot:ice
+ function scanPose(a){
+  structure.setMatrixAt(a.scanIdx,a.hidden?empty:a.current)
+  structure.setColorAt(a.scanIdx,scanTint(a))
+  scanChanged=true
+ }
+ function scanFrame(x,z){
+  if(!xray)return
+  if(scanDirty){
+   scanGeneration++;structure.count=0
+   for(let h=0;h<coreLots.length;h++){
+    const level=scanLevels[h]
+    if(!level&&!movingLots.has(h))continue
+    for(const a of coreLots[h]){
+     const t=a.current.elements
+     if(a.hidden||!level&&(!a.detached||(x-t[12])**2+(z-t[14])**2>55*55))continue
+     a.scanGeneration=scanGeneration;a.scanIdx=structure.count++
+     scanPose(a)
+    }
+   }
+   scanDirty=false
+  }
+  if(pinsDirty){nails();pinsDirty=false}
+ }
  function bake(a,tint=false){
   const {mesh,idx,p}=a
-  const hide=a.hidden||xray&&!p.core||p.parent!=null&&p.id<0&&levels[p.lot]===0
-  const color=xray?(a.detached?loose:a.stressed?loaded:p.role==='foundation'?foot:ice):null
+  const hide=a.hidden||p.parent!=null&&p.id<0&&levels[p.lot]===0
   if(a.shard){
-   const pool=a.shard.clay?bricks:shards
-   pool.set(a.shard,a.current,color,hide)
+   if(a.shard.waiting){
+    if(tape.active&&!a.hidden){
+     pending.delete(a);a.shard=shards.add(p);p.faces=true
+    }else return
+   }
+   if(a.shard.clay)bricks.set(a.shard,a.current,xray&&p.core?scanTint(a):null,hide)
+   else shards.set(a.shard,a.current,p.core?scanTint(a):null,hide)
 
    return
   }
-  const modified=scars.show(a,xray)
+  if(xray&&p.core){
+   if(a.scanGeneration===scanGeneration&&!scanDirty)scanPose(a)
+   else if(!a.hidden&&scanLevels[p.lot])scanDirty=true
+  }
+  const modified=(a.revision||p.shape==='ball'||a.history)&&scars.show(a,false,!tape.active&&dents.has(a))
   if(idx<0)return
   mesh.setMatrixAt(idx,hide||modified||detail.has(p.id)?empty:a.current)
   mesh.lo=Math.min(mesh.lo??idx,idx);mesh.hi=Math.max(mesh.hi??idx,idx);dirty.add(mesh)
   if(tint){
-   mesh.setColorAt(idx,color||tint0.set(p.color))
+   mesh.setColorAt(idx,pigment(p.color))
    mesh.tintLo=Math.min(mesh.tintLo??idx,idx);mesh.tintHi=Math.max(mesh.tintHi??idx,idx)
   }
  }
@@ -218,7 +325,7 @@ function* build(scene,plan){
   pins.visible=xray;if(!xray)return
   sockets.length=0
   sockets.revision=(sockets.revision||0)+1
-  for(let h=0;h<levels.length;h++)if(levels[h]===1)sockets.push(...(jointCache.get(h)||buildSockets(h)))
+  for(let h=0;h<levels.length;h++)if(scanLevels[h]===1)sockets.push(...(jointCache.get(h)||buildSockets(h)))
   pins.count=0
   for(const e of sockets){
    const a=byId[e.a],b=byId[e.b]
@@ -229,13 +336,23 @@ function* build(scene,plan){
   if(pins.count){pins.instanceMatrix.clearUpdateRanges();pins.instanceMatrix.addUpdateRange(0,pins.count*16);pins.instanceMatrix.needsUpdate=true}
  }
  function reset(){
-  scars.reset();tape.reset();rain.reset();bricks.reset();detail.clear();lastDetail.setScalar(Infinity);walls.clear();shards.reset();groups.clear();moving.clear();extras.clear();byId.length=pieces.length=0
+  dents.clear();pending.clear();scars.reset();tape.reset();rain.reset();bricks.reset();detail.clear();lastDetail.setScalar(Infinity);walls.clear();shards.reset();groups.clear();moving.clear();extras.clear()
+  byId.length=plan.nodes.length;pieces.length=0
   settled.length=elapsedTime=trimAt=0;beds.clear();checkDeck=false
   loss.fill(0);levels.fill(-1);repack=true
-  for(const lot of lotBatches)lot.length=0
-  movingLots.clear();changedLots.clear();visible=0
-  for(const mesh of Object.values(batches)){mesh.count=0;mesh.items.length=0}
-  for(const node of plan.nodes)put(node)
+  structure.count=0;scanDirty=pinsDirty=true;scanLevels.fill(0)
+  movingLots.clear();changedLots.clear();visible=0;dirty.clear()
+  for(const mesh of Object.values(batches)){
+   mesh.count=0;mesh.items.length=0
+   mesh.lo=mesh.hi=mesh.tintLo=mesh.tintHi=mesh.from=mesh.to=undefined
+  }
+  // Retain the immutable rest poses and both lot indexes. Clear every
+  // mutable channel, including replay references and deformation history.
+  for(const a of byId){
+   a.idx=a.scanIdx=-1;a.current=a.rest
+   a.hidden=a.detached=a.stressed=false
+   a.history=a.record=null;a.refs=a.revision=a.scanGeneration=0
+  }
   nails()
  }
  // Compact visible lots into one instanced draw per surface. Hysteresis
@@ -245,14 +362,19 @@ function* build(scene,plan){
   const x=camera.position.x,z=camera.position.z
   const yawLen=Math.hypot(view.x,view.z),tan=Math.tan(camera.fov*Math.PI/360)
   const cos=Math.cos(Math.atan(tan*camera.aspect)+.26)
-  const far=xray?78:quality==='lite'?103:quality==='balanced'?137:173
+  const far=quality==='lite'?103:quality==='balanced'?137:173
   for(const s of plan.sites){
    const dx=s.x-x,dz=s.z-z,dist=Math.hypot(dx,dz),old=levels[s.id]
    const facing=yawLen<.52||dist<39||dx*view.x+dz*view.z>yawLen*(cos*dist-(old>0?27:18))
    const level=facing&&dist<far+(old>0?5:0)?(dist<43+(old===1?5:0)?1:dist<76+(old===2?5:0)?2:3):0
-   if(level!==old){levels[s.id]=level;changedLots.add(s.id);repack=true}
+   if(xray){
+    const next=level&&dist<78+(scanLevels[s.id]?5:0)?level:0
+    if(next!==scanLevels[s.id]){scanLevels[s.id]=next;scanDirty=true}
+   }
+   if(level!==old){levels[s.id]=level;changedLots.add(s.id);repack=pinsDirty=true}
   }
   nearby(camera)
+  scanFrame(x,z)
   if(!repack)return
   for(const [id,panel] of walls)visibility(id,panel)
   // Lots entering or leaving a distance band only touch their own slots.
@@ -262,7 +384,7 @@ function* build(scene,plan){
    const level=levels[h]
    for(const a of lotBatches[h]){
     const m=a.mesh,t=a.current.elements
-    const include=!a.hidden&&(!xray||a.p.core)&&(
+    const include=!a.hidden&&(
      (level&&a.lod>=level)||(a.detached&&(x-t[12])**2+(z-t[14])**2<=55*55))
     let dst=a
     if(!include){
@@ -273,6 +395,7 @@ function* build(scene,plan){
      if(i===--m.count)continue
      dst.idx=i
     }else if(a.idx<0){a.idx=m.count++;visible++}
+    else continue
     const i=dst.idx
     m.items[i]=dst
     m.geometry.attributes.restOrigin.setXYZ(i,dst.p.x,dst.p.y,dst.p.z)
@@ -285,16 +408,19 @@ function* build(scene,plan){
   for(const m of Object.values(batches))if(m.from!=null){
    for(const attr of [m.geometry.attributes.restOrigin,m.geometry.attributes.boardCount]){
     if(!attr)continue
-    attr.clearUpdateRanges();attr.addUpdateRange(m.from*attr.itemSize,(m.to-m.from+1)*attr.itemSize);attr.needsUpdate=true
+    upload(attr,m.from,m.to)
    }
    m.from=m.to=undefined
   }
-  scars.cull();repack=false;nails()
+  scars.cull();repack=false
  }
  // Drift changes the solver only. Keep the original mesh, texture, scale,
  // and replay track right through contact, rest and a later support loss.
  function retire(g){
-  for(const a of g.items){tape.mark(a);a.hidden=true;bake(a)}
+  for(const a of g.items){
+   tape.mark(a);a.hidden=true;bake(a)
+   if(!a.shard&&a.idx>=0){repack=true;changedLots.add(a.p.lot)}
+  }
  }
  function drift(ids,center,loc,q,v,spin,landed=false){
   const items=ids.map(i=>byId[i]),axis=V(...spin),speed=axis.length()
@@ -362,8 +488,7 @@ function* build(scene,plan){
   return g.surface+level+g.height
  }
  function pose(g){
-  temp.compose(g.p,g.q,unit).multiply(g.off)
-  for(const a of g.items){a.current.multiplyMatrices(temp,a.rest);tape.mark(a);bake(a)}
+  transform(g,g.p,g.q)
  }
  function land(g){
   direction.copy(g.normal).applyQuaternion(g.q)
@@ -488,6 +613,7 @@ function* build(scene,plan){
    drifting??=new Set()
    for(const i of change[1])drifting.add(i)
   }
+  let instant=0
   for(const change of changes){
    const [op,id,ids,center]=change
    if(op==='paneFall')paneFall(...change.slice(1))
@@ -498,18 +624,23 @@ function* build(scene,plan){
      loss[a.p.lot]++;movingLots.add(a.p.lot)
      if(a.p.role==='floor'||a.p.role==='foundation')checkDeck=true
     }
-    tape.mark(a);a.detached=true;if(xray)bake(a,true)
+    tape.mark(a);a.detached=true;if(a.p.core&&(xray||a.shard))bake(a,true)
    }
-   if(op==='scar'){const a=byId[id];tape.mark(a);scars.stain(a,ids);bake(a)}
+   if(op==='scar'){const a=byId[id];tape.mark(a);scars.stain(a,ids);dents.add(a)}
    if(op==='bond')bond(id,ids)
    if(op==='brick')put(id,true)
    if(op==='brickDust')rain.add(id)
    if(op==='takeBrick')rain.take(id)
-   if(op==='extra'){id.transient=!!drifting?.has(id.id);put(id,!id.anchored)}
+   if(op==='extra'){
+    id.transient=!!drifting?.has(id.id)
+    const wait=id.transient&&!id.anchored&&drifting.size>240&&++instant>80
+    put(id,!id.anchored,false,wait)
+   }
    if(op==='hide'){
     const a=byId[id]
     if(id<plan.nodes.length&&(a.p.role==='floor'||a.p.role==='foundation'))checkDeck=true
     tape.mark(a);a.hidden=true;bake(a)
+    if(!a.shard&&a.idx>=0){repack=true;changedLots.add(a.p.lot)}
    }
    if(op==='strain'){tape.mark(byId[id]);byId[id].stressed=true;bake(byId[id],true)}
    if(op==='sag'){
@@ -533,33 +664,46 @@ function* build(scene,plan){
     const a=byId[i]
     if(a.hidden||a.detached||a.current!==a.rest)retireDetail(i,panel)
    }
-   nails()
+   if(changes.some(c=>c[0]==='gone'||c[0]==='hide'))pinsDirty=true
   }
   for(let i=0;i<j;i+=8){
    const id=buf[i],g=groups.get(id);if(!g)continue
+   if(!g.fresh&&g.p.x===buf[i+1]&&g.p.y===buf[i+2]&&g.p.z===buf[i+3]&&
+      g.q.x===buf[i+4]&&g.q.y===buf[i+5]&&g.q.z===buf[i+6]&&g.q.w===buf[i+7])continue
    g.p.fromArray(buf,i+1);g.q.fromArray(buf,i+4)
    if(g.fresh){g.pos.copy(g.p);g.quat.copy(g.q);g.fresh=false}
    moving.set(id,g)
   }
  }
+ function upload(attr,lo,hi){
+  const prev=attr.updateRanges[0],k=attr.itemSize
+  const start=prev?Math.min(prev.start,lo*k):lo*k
+  const end=prev?Math.max(prev.start+prev.count,(hi+1)*k):(hi+1)*k
+  attr.clearUpdateRanges();attr.addUpdateRange(start,end-start);attr.needsUpdate=true
+ }
  function draw(dt,camera,quality,elapsed){
-  cull(camera,quality);tumble(elapsed,camera)
+  cull(camera,quality);finishDents(camera);tumble(elapsed,camera)
   const alpha=1-Math.exp(-dt*74)
   if(!tape.active)for(const [id,g] of moving){
    g.pos.lerp(g.p,alpha);g.quat.slerp(g.q,alpha)
    if(g.pos.distanceToSquared(g.p)<1e-7&&Math.abs(g.quat.dot(g.q))>.9999999){moving.delete(id);g.pos.copy(g.p);g.quat.copy(g.q)}
-   temp.compose(g.pos,g.quat,unit).multiply(g.off)
-   for(const a of g.items){a.current.multiplyMatrices(temp,a.rest);tape.mark(a);bake(a)}
+   transform(g,g.pos,g.quat)
+  }
+  stageChips()
+  if(scanChanged){
+   for(const attr of [structure.instanceMatrix,structure.instanceColor]){
+    attr.clearUpdateRanges()
+    if(structure.count){attr.addUpdateRange(0,structure.count*attr.itemSize);attr.needsUpdate=true}
+   }
+   scanChanged=false
   }
   for(const mesh of dirty){
    if(mesh.tintLo!=null){
-    mesh.instanceColor.clearUpdateRanges()
-    mesh.instanceColor.addUpdateRange(mesh.tintLo*3,(mesh.tintHi-mesh.tintLo+1)*3)
-    mesh.instanceColor.needsUpdate=true;mesh.tintLo=mesh.tintHi=undefined
+    upload(mesh.instanceColor,mesh.tintLo,mesh.tintHi)
+    mesh.tintLo=mesh.tintHi=undefined
    }
-   mesh.instanceMatrix.clearUpdateRanges()
-   mesh.instanceMatrix.addUpdateRange(mesh.lo*16,(mesh.hi-mesh.lo+1)*16)
-   mesh.instanceMatrix.needsUpdate=true;mesh.lo=mesh.hi=undefined
+   upload(mesh.instanceMatrix,mesh.lo,mesh.hi)
+   mesh.lo=mesh.hi=undefined
   }
   dirty.clear();shards.flush();rain.update(elapsed,camera.position);bricks.flush()
  }
@@ -575,15 +719,27 @@ function* build(scene,plan){
   if(performance.now()-start>6){yield;start=performance.now()}
  }
  nails()
- return {reset,accept,draw,tape,pickBrick:rain.pick,byId,pins,sockets,batches,loss,get visible(){return visible},get drifting(){return pieces.length+rain.count},get settled(){return settled.length},get visualBricks(){return rain.count},
+ // Invisible templates hold shared program references across resets and
+ // temporary gaps in debris. No sample damage enters the world or tape.
+ let prepared=false
+ function warm(){
+  if(prepared)return
+  prepared=true
+  const group=new T.Group()
+  group.name='Damage program cache';group.visible=false
+  scars.warm(group);shards.warm(group);bricks.warm(group)
+  scene.add(group)
+ }
+ return {warm,reset,accept,draw,tape,get pendingDents(){return dents.size},get pendingChips(){return pending.size},pickBrick:rain.pick,byId,pins,sockets,batches,structure,loss,get visible(){return xray?structure.count:visible},get drifting(){return pieces.length+rain.count},get settled(){return settled.length},get visualBricks(){return rain.count},
   setX(x){
-   // X-ray changes the membership and tint of every batch. Rebuild
-   // in lot order so plank attributes and transparent layers stay stable.
-   for(const m of Object.values(batches)){
-    for(const a of m.items)a.idx=-1
-    m.items.length=m.count=0
-   }
-   visible=0;changedLots.clear()
-   for(let h=0;h<levels.length;h++)if(levels[h]>0)changedLots.add(h)
-   xray=x;rain.setX(x);repack=true;for(const a of extras)bake(a,true);pins.visible=x}}
+   if(x===xray)return
+   xray=x
+   for(const m of Object.values(batches))m.visible=!x
+   structure.visible=pins.visible=x
+   scanDirty=pinsDirty=true
+   scars.setX(x);shards.setX(x);rain.setX(x)
+   // Only load-bearing masonry uses a per-cell tint. Cosmetic debris
+   // stays in its original slots, including the close-up wall previews.
+   for(const a of extras)if(!a.hidden)bake(a,true)
+  }}
 }

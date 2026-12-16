@@ -62,7 +62,7 @@ export class SceneryView{
  // A duplicated prop needs additional instances, never another copy of the
  // original city. Only allocate a buffer for a batch after the first clone.
  copy(ref,matrix){
-  const {key,mesh,i}=ref
+  const {mesh,i}=ref,key=ref.key.split('@',1)[0]
   if(!this.copies.has(key)){
    const capacity=key==='twigs'||key==='flowers'||key==='pipe'||key==='tubes'?2048:512
    const extra=new T.InstancedMesh(mesh.geometry,mesh.material,capacity)
@@ -148,7 +148,7 @@ export class SceneryView{
      continue
     }
     this.matrix.multiplyMatrices(this.world,local)
-    if(leaf&&key!=='tubes'){
+    if(leaf&&key!=='tubes'&&!key.startsWith('tubes@')){
      const s=Math.max(p.kind==='shrub'?.52:.04,1-age/75)
      this.matrix.scale(this.size.set(s,s,s))
      for(let j=12;j<15;j++)this.matrix.elements[j]=this.world.elements[j]+s*(this.matrix.elements[j]-this.world.elements[j])

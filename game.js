@@ -1,24 +1,24 @@
-import {SceneryView} from './scenery-view.js'
+import {SceneryView} from './scenery-view.js?v=55'
 import {FleetView} from './fleet-view.js'
-import {HazardsView} from './hazards-view.js'
+import {HazardsView} from './hazards-view.js?v=55'
 import {TwisterView} from './twister-view.js'
 import {RigView} from './rig-view.js'
 import {playback} from './playback.js'
 import {palette,tools,names,hints,glyph} from './sandbox.js'
-import {unpackFaces} from './transfer.js'
-import {scanner} from './scan.js?v=54'
+import {unpackFaces} from './transfer.js?v=55'
+import {scanner} from './scan.js?v=55'
 import * as T from './three.module.js'
-import {breathe,drain,meter} from './performance.js?v=54'
+import {breathe,drain,meter,frameHistory} from './performance.js?v=55'
 import {citySteps} from './city.js?v=54'
 import {districts,kindNames} from './layout.js'
 import {cityMap} from './map.js'
-import {buildStreetSteps} from './street.js?v=54'
-import {buildRendererAsync} from './render.js?v=54'
-import {makeFinish,adaptiveQuality} from './finish.js?v=54'
+import {buildStreetSteps} from './street.js?v=55'
+import {buildRendererAsync} from './render.js?v=55'
+import {makeFinish,adaptiveQuality} from './finish.js?v=55'
 import {makeHands,HAMMER_CYCLE,HAMMER_CONTACT} from './hands.js'
 import {makeFX} from './effects.js'
 const $=id=>document.getElementById(id),V=(...a)=>new T.Vector3(...a),clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
-const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=54',import.meta.url),{type:'module'})
+const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=55',import.meta.url),{type:'module'})
 let initial,workerStats=[],startupMs=0
 worker.onmessage=({data})=>{if(data.error)fail(data.error);else initial=data}
 worker.onerror=e=>fail(e.message||'Simulation failed to load')
@@ -47,7 +47,7 @@ const coarse=matchMedia('(pointer:coarse)').matches
 const limited=(navigator.deviceMemory||16)<=4||(navigator.hardwareConcurrency||8)<=4
 const adaptive=adaptiveQuality(coarse||limited),graphics=$('quality')
 try{const saved=localStorage.getItem('wreck.graphics');if([...graphics.options].some(o=>o.value===saved))graphics.value=saved}catch{}
-const timing=meter(renderer.getContext())
+const timing=meter(renderer.getContext()),historyLog=frameHistory()
 const quality=()=>graphics.value==='auto'?adaptive.mode:graphics.value==='economy'?'lite':graphics.value
 let pendingScale=false
 function applyScale(){
@@ -264,6 +264,7 @@ position();locate();select(0)
 function receive(d){
  if(d.error){fail(d.error);return}
  if(d.epoch!==epoch)return
+ const receivedAt=performance.now()
  workerStats=d.workerStats||[]
  if(!ready){
   if(!startupMs)startupMs=Math.round(performance.now())
@@ -278,7 +279,15 @@ function receive(d){
  unpackFaces(d.changes,d.polygons)
  houses.accept(d.changes,d.buf,d.j);scan.update(d.focus);if(xray&&!playing)dirty=true
  worker.postMessage({buf:d.buf,epoch},[d.buf.buffer])
- if(d.changes.length||d.j){dirty=true;if(d.changes.length&&!xray)renderer.shadowMap.needsUpdate=true}
+ if(d.changes.length||d.j){
+  dirty=true
+  // Strain only changes scan tint. Group repeated sag samples into the
+  // normal moving-body shadow cadence. A real break invalidates immediately.
+  if(!xray&&d.changes.length){
+   if(d.changes.some(c=>c[0]!=='strain'&&c[0]!=='sag'))renderer.shadowMap.needsUpdate=true
+   else if(d.changes.some(c=>c[0]==='sag'))shadowPending=true
+  }
+ }
  const percent=(stats[0]+stats[9]*.5)/plan.nodes.length*100
  const label=percent>0&&percent<.01?'<0.01%':(percent>0&&percent<1?percent.toFixed(2):Math.floor(percent))+'%'
  if($('percent').textContent!==label){$('percent').textContent=label;$('bar').style.width=percent+'%'}
@@ -304,6 +313,7 @@ function receive(d){
  projectiles.count=d.rockets.length
  d.rockets.forEach((a,i)=>{const v=V().fromArray(a);fx.trail(v);projectiles.setMatrixAt(i,temp.makeTranslation(v))})
  projectiles.instanceMatrix.needsUpdate=true
+ historyLog.received(performance.now()-receivedAt,d)
 }
 function reset(){
  if(!ready)return
@@ -399,6 +409,7 @@ window.addEventListener('keydown',e=>{
  if($('cityMap').open){if(e.code==='KeyG')map();return}
  if($('controls').open){if(e.code==='KeyH')help();return}
  if(e.ctrlKey||e.metaKey||e.altKey)return
+ if(e.code==='KeyP'&&e.shiftKey){if(!e.repeat)historyLog.download();return}
  if($('credits').open)return
  if(document.body.classList.contains('titleOpen')){
   if(e.code==='KeyH'&&!e.repeat)help()
@@ -475,7 +486,7 @@ function movement(){
   previousInput=sig;jump=false
  }
 }
-let last=performance.now(),frame=0,lastStat=last,frames=[],frameRate=0
+let shadowPending=false,last=performance.now(),frame=0,lastStat=last,frames=[],frameRate=0
 function loop(t){
  requestAnimationFrame(loop)
  const raw=t-last,dt=clamp(raw*.001,0,.12);last=t
@@ -487,8 +498,8 @@ function loop(t){
   houses.draw(0,camera,quality(),0);renderer.info.reset();finish.render(scene,camera,quality(),xray);return
  }
  projectiles.visible=true
- if(!playing&&!dirty)return
- const profile=!$('debug').hidden
+ if(!playing&&!dirty&&!houses.pendingDents&&!houses.pendingChips)return
+ const frameStart=performance.now(),profile=!$('debug').hidden
  if(profile)timing.begin()
  frame++;dirty=false
  // Keep short-lived debris on elapsed time even when presentation stalls.
@@ -536,9 +547,12 @@ function loop(t){
   record()
  }
  if(tool<=3&&!driving)hands.update(tool,playing?dt:1,walking,recoil,!!held,camera.aspect,t*.001,camera.quaternion)
- if(!xray&&(stats[3]||driving||extras?.scenery.poses.length||extras?.twister)&&frame%4===0)renderer.shadowMap.needsUpdate=true
+ if(!xray&&(stats[3]||driving||extras?.scenery.poses.length||extras?.twister||shadowPending)&&(!playing||frame%4===0))renderer.shadowMap.needsUpdate=true
+ const shadow=renderer.shadowMap.enabled&&renderer.shadowMap.needsUpdate
+ if(shadow)shadowPending=false
  renderer.info.reset();finish.render(scene,camera,quality(),xray);renderer.clearDepth();if(!xray&&!driving&&tool<=3)renderer.render(hands.scene,hands.camera)
  if(profile)timing.end()
+ if(playing||scanStart!=null)historyLog.push(t,raw,performance.now()-frameStart,workerStats,stats,profile?timing.sample:null,xray,scanStart!=null,shadow,renderer.info.render,canvas,houses.pendingDents,houses.pendingChips)
  if(scanStart!=null){
   const started=scanStart;scanStart=null
   requestAnimationFrame(()=>{scanLatency=Math.round(performance.now()-started)})
@@ -549,7 +563,7 @@ function loop(t){
   const [lost,broken,bodies,active,physics,hz,mode]=stats
   if(frames.length)frameRate=Math.round(frames.length*1000/frames.reduce((a,b)=>a+b,0))
   const p95=frames.sort((a,b)=>a-b)[Math.floor(.95*frames.length)]||0
-  if(profile)$('debug').textContent=[timing.line,'X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
+  if(profile)$('debug').textContent=[timing.line,'X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Triangles   '+renderer.info.render.triangles,'Shift+P     Save timings','Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
   if(playing&&graphics.value==='auto'&&adaptive.observe(frames))pendingScale=true
   frames=[];lastStat=t
  }
@@ -560,11 +574,10 @@ await phase('Warming shaders')
 camera.position.copy(eye);aim()
 houses.draw(1,camera,quality(),0)
 hands.update(0,1,0,0,false,camera.aspect,0,camera.quaternion)
-if(renderer.extensions.has('KHR_parallel_shader_compile')){
- await renderer.compileAsync(scene,camera)
- await breathe(true)
- await renderer.compileAsync(hands.scene,hands.camera)
-}
+houses.warm()
+await finish.prepare(scene,camera,quality())
+await breathe(true)
+if(renderer.extensions.has('KHR_parallel_shader_compile'))await renderer.compileAsync(hands.scene,hands.camera)
 // Exercise a real first scan behind the loading screen, including pins,
  // the grid and the final copy pass, even on drivers without parallel compile.
 await phase('Preparing X-ray')

@@ -1,4 +1,4 @@
-import {dentPoint,dentSamples} from './dent-mesh.js'
+import {dentPoint,dentSamples} from './dent-mesh.js?v=55'
 import {rodSegments} from './rod-segments.js'
 
 // Non-uniform grid in the member's rest frame. Retain original dent samples,

@@ -143,13 +143,13 @@ export function brickRain(bricks,tape){
    }
    item.current.compose(pos,q,size.set(p.w,p.h,p.d))
    tape.mark(item)
-   if(!xray)bricks.set(item.shard,item.current,null,false)
+   bricks.set(item.shard,item.current,null,false)
   }
   live.length=n
  }
  function setX(on){
   xray=on
-  for(const {item} of live)bricks.set(item.shard,item.current,null,on||item.hidden)
+  bricks.setX(on)
  }
  function reset(){
   live.length=0;piles.clear();serial=seen=0;credit=limit;seed=5137

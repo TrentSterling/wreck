@@ -1,4 +1,4 @@
-import {airPass,composeAir} from './light-shafts.js'
+import {airPass,composeAir} from './light-shafts.js?v=55'
 import * as T from './three.module.js'
 
 // A fracture can stall a single frame while the rest of the scene is cheap.
@@ -189,5 +189,13 @@ export function makeFinish(renderer,light){
   renderer.clear();renderer.render(xray?copy:pass,orthographic)
  }
  function dispose(){air.dispose();target.dispose();geometry.dispose();mat.dispose()}
- return {render,dispose,air}
+ async function prepare(scene,camera,quality){
+  const saved=renderer.getRenderTarget()
+  if(quality!=='lite')renderer.setRenderTarget(target)
+  try{
+   if(renderer.extensions.has('KHR_parallel_shader_compile'))await renderer.compileAsync(scene,camera)
+   else renderer.compile(scene,camera)
+  }finally{renderer.setRenderTarget(saved)}
+ }
+ return {render,dispose,air,prepare}
 }

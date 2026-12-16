@@ -1,5 +1,5 @@
 import R from './rapier.mjs'
-import {deformGeometry} from './dent-mesh.js'
+import {deformGeometry} from './dent-mesh.js?v=55'
 import {convexSource,splitConvex,convexSolid} from './fracture.js'
 import {Vector3,Quaternion} from './three.core.js'
 const vec=p=>new Vector3().copy(p)
@@ -72,8 +72,8 @@ export class Impact{
   // Once the member detaches Rapier uses cheap convex proxies again.
   const s=this.s,c=s.colliders[p.id]
   if(!c)return
-  const hits=this.hits.get(p.id),mesh=deformGeometry(p,hits,6)
-  const vertices=mesh.attributes.position.array,indices=Uint32Array.from(mesh.index.array)
+  const hits=this.hits.get(p.id),mesh=deformGeometry(p,hits,6,true)
+  const vertices=mesh.attributes.position.array,indices=mesh.index.array
   mesh.dispose()
   if(this.surfaces.size>=48&&!this.surfaces.has(p.id)){
    const id=this.surfaces.keys().next().value
@@ -92,7 +92,7 @@ export class Impact{
    // Nearby impacts leave visual scars without rebuilding the collider.
    // Account for any such dents before charging the latest direct hit.
    if(hits.length>1&&record?.last!==hits.at(-2)&&record?.last!==hits.at(-1)){
-    const before=deformGeometry(p,hits.slice(0,-1),6)
+    const before=deformGeometry(p,hits.slice(0,-1),6,true)
     prior=Math.max(prior,lostVolume(p,before.attributes.position.array,before.index.array))
     before.dispose()
    }

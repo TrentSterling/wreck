@@ -1,5 +1,6 @@
+import {rigidWorld} from './rigid-world.js'
 import {Masonry} from './masonry.js'
-import {Impact} from './impact.js'
+import {Impact} from './impact.js?v=55'
 import {shedGlazing,fracturePane,releaseGlazing,stepGlazing} from './glazing.js'
 import {fracture,isPlankFloor} from './fracture.js'
 import {breachRadius,perforate} from './perforate.js'
@@ -33,7 +34,7 @@ function validCut(p,parts){
 export class Simulation{
  constructor(plan,environment,spawn){
   this.plan=plan;this.n=plan.nodes.slice();this.base=this.n.length
-  this.world=new R.World({x:0,y:-12,z:0});this.world.numSolverIterations=4;this.world.timestep=dt
+  this.world=rigidWorld(R,new R.World({x:0,y:-12,z:0}));this.world.numSolverIterations=4;this.world.timestep=dt
   this.queue=new R.EventQueue(true)
   this.graph=new Structure(plan);this.damage=new Impact(this);this.scan=makeFilter(this.n)
   this.rest=new Float32Array(this.base)

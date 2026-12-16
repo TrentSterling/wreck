@@ -113,9 +113,13 @@ export class HazardsView{
   if(!item?.mesh)return
   if(!this.original.has(id))this.original.set(id,item.p.color)
   item.p.color=color
-  if(!this.xray&&item.idx>=0&&!item.hidden){
+  if(item.idx>=0&&!item.hidden){
    item.mesh.setColorAt(item.idx,this.tint.set(color))
-   item.mesh.instanceColor.needsUpdate=true
+   const attr=item.mesh.instanceColor
+   item.mesh.tintLo=Math.min(item.mesh.tintLo??item.idx,item.idx)
+   item.mesh.tintHi=Math.max(item.mesh.tintHi??item.idx,item.idx)
+   const r=attr.updateRanges[0],lo=Math.min(r?.start??Infinity,item.mesh.tintLo*3),hi=Math.max(r?r.start+r.count:0,(item.mesh.tintHi+1)*3)
+   attr.clearUpdateRanges();attr.addUpdateRange(lo,hi-lo);attr.needsUpdate=true
   }
  }
  reset(){

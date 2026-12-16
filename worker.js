@@ -1,8 +1,8 @@
-import {Features} from './features.js'
-import {Simulation,init} from './simulation.js?v=54'
+import {Features} from './features.js?v=55'
+import {Simulation,init} from './simulation.js?v=55'
 import {Vector3} from './three.core.js'
 import {cityPlan} from './city.js?v=54'
-import {packFaces} from './transfer.js'
+import {packFaces,transfers} from './transfer.js?v=55'
 // Let the WASM compiler get started while the JS thread lays out the city.
 const ready=init()
 const planStart=performance.now(),plan=cityPlan(),planMs=performance.now()-planStart
@@ -63,7 +63,7 @@ function send(){
  pending++
  postMessage({epoch,workerStats:[planMs,initMs,batchMs,snapshotMs,stalls],buf,j,tick:sim.tick,extras:sim.features.snapshot(),polygons,focus:scan?sim.inspect():null,changes:sim.changes,events:sim.events,eye:[t.x,t.y+.795,t.z],
   stats:[sim.destroyed,sim.graph.broken,sim.bodies.size,active,sim.physics||0,hz,sim.scan.mode,sim.fractures,sim.n.length-sim.base,sim.rims.size,sim.resident.size,sim.trails,sim.masonry.active.size,sim.masonry.released,sim.damage.scarCount,sim.damage.splits,sim.cutVolume,sim.cutError,sim.rejectedCuts,sim.masonry.bonded,sim.masonry.skipped],
-  held:target?[target.x,target.y,target.z]:null,rockets:sim.rockets.map(r=>r.p.toArray())},polygons?[buf.buffer,polygons.buffer]:[buf.buffer])
+  held:target?[target.x,target.y,target.z]:null,rockets:sim.rockets.map(r=>r.p.toArray())},transfers(buf,polygons,sim.changes))
  snapshotMs=performance.now()-start
  sim.changes.length=sim.events.length=0
 }

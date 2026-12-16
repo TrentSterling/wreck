@@ -247,7 +247,7 @@ export function* buildStreetSteps(scene,solid){
   function add(key,geo,x,y,z,w,h,d,c,rotation=0,mat=worldMat,shadows=true){
     // Spatial batches keep the camera and shadow pass from submitting
     // every sidewalk and tree in the city. Keep the assigned key on refs.
-    if(key==='walk'||key==='grass'||key==='canopies')
+    if(key==='walk'||key==='grass'||key==='canopies'||key==='tubes'||key==='pipe'||key==='flowers'||key==='twigs')
       key+='@'+Math.floor((x+150)/100)+','+Math.floor((z+152)/94)
     if(!batches.has(key))batches.set(key,{geo,mat,shadows,entries:[]});
     const q=rotation?.isQuaternion?rotation:new T.Quaternion().setFromAxisAngle(V(0,1,0),rotation);
@@ -612,7 +612,7 @@ export function* buildStreetSteps(scene,solid){
     mesh.castShadow=shadows;mesh.receiveShadow=key!=='ridges'&&key!=='contact';
     mesh.computeBoundingSphere()
     // Trees can fly out of their home cell. Grow bounds on each move.
-    if(key.startsWith('canopies@')){
+    if(key.includes('@')&&!key.startsWith('walk@')&&!key.startsWith('grass@')){
       const temp=new T.Sphere()
       mesh.setMatrixAt=function(i,m){
         T.InstancedMesh.prototype.setMatrixAt.call(this,i,m)
