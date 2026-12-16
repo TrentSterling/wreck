@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#191d20"><title>WRECK ESTATE 5.3</title><link rel="stylesheet" href="./style.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#191d20"><title>WRECK ESTATE 5.3</title><link rel="stylesheet" href="./style.css?v=53t">
 <meta name="description" content="Pry loose a brick, split floorboards, or bring down a city block in a first-person demolition sandbox. Play in a desktop browser with a mouse and keyboard.">
 <link rel="canonical" href="https://tront.xyz/wreck/">
 <meta property="og:type" content="website">
@@ -14,12 +14,30 @@
 <meta property="og:image:height" content="720">
 <meta name="twitter:card" content="summary_large_image">
 </head>
-<body>
+<body class="titleOpen">
+<section id="titleScreen" aria-labelledby="wordmark">
+ <div class="titleInner">
+  <div class="eyebrow">Demolition sandbox</div>
+  <div id="wordmark" role="heading" aria-level="1">WRECK<br><em>ESTATE</em></div>
+  <div class="titleActions">
+   <button id="launch" disabled><span aria-live="polite">Building city…</span><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+   <button id="guide">Controls</button><button id="about">Credits</button>
+  </div>
+ </div>
+ <div class="titleFoot"><a href="https://tront.xyz/">tront.xyz ↗</a><span>V5.3</span></div>
+</section>
+<dialog id="credits" aria-labelledby="creditsHeading">
+ <div class="row"><h2 id="creditsHeading">Credits</h2><button id="closeCredits" aria-label="Close credits">×</button></div>
+ <p>Made by <strong>Trent Sterling</strong> aka <em>Tront</em><br>with ChatGPT</p>
+ <div class="creditTech">Built with Three.js and Rapier<br>Barlow type by Jeremy Tribby</div>
+ <a href="https://tront.xyz/">tront.xyz ↗</a>
+</dialog>
 <canvas id="view" tabindex="0" aria-label="First person demolition sandbox"></canvas>
 <div id="vignette"></div>
 <header>
  <h1>WRECK <em>ESTATE</em></h1><div id="address">Sycamore St</div>
  <div id="menu">
+ <button id="home" title="Title screen" aria-label="Title screen"><svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v11h5v-7h4v7h5V10"/></svg></button>
  <button id="sandboxToggle" aria-label="Sandbox" title="Sandbox tools and vehicles (Q)"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zm0 10 9-5m-9 5L3 7m9 5v10M7.5 4.5l9 5"/></svg><span>Sandbox</span><kbd>Q</kbd></button>
  <button id="mapToggle" title="City map (G)" aria-label="City map"><svg viewBox="0 0 24 24"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 3v16M15 5v16"/></svg><span>Map</span><kbd>G</kbd></button>
  <button id="replayToggle" aria-label="Instant replay" title="Instant replay (Y)"><svg viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 4v6h6"/><path d="M11 9v7l5-3.5Z" fill="currentColor" stroke-width="1"/></svg></button>
@@ -97,6 +115,6 @@
  <div class="row"><label for="sense">Look sensitivity</label><input id="sense" type="range" min=".4" max="2" value="1" step=".1"></div>
  <button id="prof">Show performance stats</button>
 </dialog>
-<div id="boot">WRECK <em>ESTATE</em><div></div></div>
-<script type="module" src="./game.js"></script>
+<div id="boot" style="display:none" role="alert"></div>
+<script type="module" src="./game.js?v=53t"></script>
 </body></html>
