@@ -11,6 +11,7 @@ const plan=cityPlan(),site=plan.sites.find(s=>s.kind==='pier'), {x:X,z:Z}=site
 const boxes=[],street=buildStreet(new T.Scene(),(...a)=>boxes.push(a))
 const decks=plan.nodes.filter(p=>p.span)
 assert.equal(decks.length,2)
+for(const scenario of ['seat','direct','damaged']){
 const s=new Simulation(plan,boxes,[X,.94,Z-11.77])
 new Features(s,street)
 function step(n){
@@ -33,7 +34,7 @@ try{
  const ray=x=>s.cast(at(x),normal().negate(),1.24,false,true)?.id
  assert.equal(ray(0),slab.id)
  let lost=0
- for(const [x,r] of [[0,.3],[0,.52],[0,.73],[-1.12,.3]]){
+ if(scenario!=='direct')for(const [x,r] of [[0,.3],[0,.52],[0,.73],[-1.12,.3]]){
   s.fire(0,at(x),normal().negate())
   for(const [op,p] of s.changes)if(op==='extra'&&p.deckRoot==null)lost+=p.materialVolume
   step(18)
@@ -49,8 +50,29 @@ try{
   assert(Math.abs(sum-slab.w*slab.h*slab.d)<1e-6)
   assert(rim.every(p=>p.scars?.length&&p.lips?.length))
  }
+ if(scenario!=='seat'){
+  for(const x of scenario==='direct'?[1.05,-.82]:[1.05]){
+   s.fire(1,at(x),normal().negate())
+   step(12)
+   console.log(scenario,x,g.wear,g.ids.length,g.rb.isValid())
+   if(scenario==='direct'&&x>0)assert(g.rb.isValid()&&g.cuts?.length)
+  }
+  assert(!s.bodies.has(g.id)&&!g.rb.isValid())
+  assert(!s.mobileCuts.has(g)&&!pin.joint.isValid())
+  assert(!s.collapse.spans.has(slab.id))
+  assert(!g.ids.some(i=>s.owners[i]===g))
+  assert(g.ids.filter(i=>s.owners[i]).length+ s.n.filter(p=>p?.faces&&g.ids.includes(p.parent)).length>2)
+  assert(s.cutError<1e-5)
+  step(60)
+  continue
+ }
+ const trim=g.ids.find(i=>s.n[i].deckRoot==null)
+ assert(trim!=null)
+ s.split(g,trim)
+ assert(g.rb.isValid()&&pin.joint.isValid()&&ray(0)===undefined)
  const seat=s.n[pin.seat]
  s.hitMember(seat.id,new V().copy(seat),9999)
  step(30)
  assert(!pin.joint.isValid())
 }finally{s.dispose()}
+}

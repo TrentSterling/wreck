@@ -1,6 +1,6 @@
 {
   "name": "wreck",
-  "version": "6.0.2",
+  "version": "6.0.3",
   "description": "WRECK ESTATE, a first-person structural destruction sandbox for desktop browsers.",
   "scripts": {
     "build": "node tools/build.mjs",

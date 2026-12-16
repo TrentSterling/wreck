@@ -4,7 +4,7 @@ import {rigidWorld} from './rigid-world.js'
 import {Masonry} from './masonry.js?v=60'
 import {Impact} from './impact.js?v=60'
 import {shedGlazing,fracturePane,releaseGlazing,stepGlazing} from './glazing.js?v=60'
-import {fracture,isPlankFloor} from './fracture.js?v=60'
+import {fracture,isPlankFloor,convexSource,convexSolid,splitConvex} from './fracture.js?v=60'
 import {breachRadius,perforate} from './perforate.js?v=60'
 import R from './rapier.mjs'
 import {Vector3,Quaternion,Euler,Matrix4} from './three.core.js'
@@ -536,9 +536,72 @@ export class Simulation{
   g.rb.wakeUp();g.sleep=false
   this.changes.push(['body',g.id,g.ids.slice(),g.center.toArray()])
  }
+ // A blast can reach the lip of an opening even when the body origin
+ // and every surviving cell center lie outside the blast.
+ blastDeck(g,pt,radius){
+  let best=radius*.52,hit,id
+  for(const i of g.ids){
+   const p=this.n[i]
+   if(p.deckRoot==null&&!(p.span&&p.mat==='concrete'&&!p.faces))continue
+   const q=pos(this.colliders[i].projectPoint(pt,true).point),d=q.distanceTo(pt)
+   if(d<best){best=d;id=p.deckRoot??i;hit=q}
+  }
+  if(!hit)return false
+  if(g.frozen)this.wake(g)
+  this.cutDeck(g,id,hit,null,true,.55-.29*best/(radius*.52))
+  return true
+ }
+ deckFailed(g,id){
+  const root=this.n[id],rim=g.ids.map(i=>this.n[i]).filter(p=>p.deckRoot===id)
+  if(rim.reduce((a,p)=>a+p.volume,0)<.6*volumeOf(root))return true
+  // Sample across the span at each opening, in the original slab frame.
+  for(const o of g.cuts){
+   if(o.id!==id)continue
+   const z=o.local.clone().sub(root).applyQuaternion(root.r.clone().invert()).z+1e-5
+   let area=0
+   for(const p of rim)area+=bearingArea(p,z,2)
+   if(area<root.w*root.h*.28)return true
+  }
+  return false
+ }
+ crumpleDeck(g,id,point,blast){
+  const f=this.collapse?.spans.get(id)
+  if(f?.joint?.isValid())this.world.removeImpulseJoint(f.joint,true)
+  this.collapse?.spans.delete(id)
+  const state=this.release(g),kick={p:point,force:blast?3.6:1.6}
+  // Split only surviving material. Keep the existing finish, cutouts,
+  // velocities and transform. Limit secondary splits on complex rims.
+  let budget=24
+  for(const i of g.ids){
+   const p=this.n[i]
+   delete p.deckRoot
+   if(budget&&p.mat==='concrete'&&Math.max(p.w,p.d)>1.55){
+    let cells=[convexSource(p)]
+    for(const [length,n] of [[p.d,vec(.18,.23,1)],[p.w,vec(1,-.19,-.14)]]){
+     const steps=Math.min(5,Math.ceil(length/1.55))
+     for(let j=1;j<steps&&budget;j++)cells=cells.flatMap(c=>{
+      if(!budget)return [c]
+      const pair=splitConvex(c,n,length*(j/steps-.5),.08).filter(Boolean)
+      if(pair.length===2)budget--
+      return pair
+     })
+    }
+    const parts=cells.map(c=>convexSolid(c,0)).filter(Boolean)
+    if(parts.length>1&&validCut(p,parts)){
+     this.commitCut(p,parts,point,kick,'impact',null,state)
+     continue
+    }
+   }
+   this.create([i],volumeOf(p)<.004?{...kick,cosmetic:true}:kick,state)
+  }
+  this.emit('fray',point,this.n[id],1)
+  return true
+ }
  // Keep the existing body and hinge. Only the removed plug inherits a new
  // trajectory. Each surviving convex cell gets its own real contact shape.
- cutDeck(g,id,point,opening=null,blast=false){
+ cutDeck(g,id,point,opening=null,blast=false,wear=blast?.55:.035){
+  g.wear=(g.wear||0)+wear
+  if(g.wear>=1)return this.crumpleDeck(g,id,point,blast)
   const root=this.n[id],state=this.pose(g)
   const local=point.clone().sub(state.pos).applyQuaternion(state.q.clone().invert()).add(state.center)
   const inv=root.r.clone().invert(),center=local.clone().sub(root).applyQuaternion(inv)
@@ -556,7 +619,8 @@ export class Simulation{
    if(!validCut(p,parts)){this.rejectedCuts++;return false}
    cuts.set(i,parts);count+=parts.filter(c=>c.zone).length-1
   }
-  if(!cuts.size||count>140)return false
+  if(count>140)return this.crumpleDeck(g,id,point,blast)
+  if(!cuts.size)return false
   g.cuts??=[];this.mobileCuts.add(g)
   g.ids=g.ids.filter(i=>!cuts.has(i))
   const kick={p:point,force:blast?7:2.7,cosmetic:true}
@@ -566,6 +630,7 @@ export class Simulation{
   }
   if(opening)opening.radius=radius
   else g.cuts.push({id,local,seed,radius,extent})
+  if(this.deckFailed(g,id))return this.crumpleDeck(g,id,point,blast)
   this.syncDeck(g)
   const f=this.collapse?.spans.get(id)
   if(f){
@@ -732,6 +797,7 @@ export class Simulation{
   if(notify)this.hazards?.blast(pt,radius,damage,force)
   for(const id of active){
    const g=this.bodies.get(id);if(!g)continue
+   if(notify&&damage>64&&g.deck&&g!==this.held&&this.blastDeck(g,pt,radius))continue
    const rel=pos(g.rb.translation()).sub(pt),dist=rel.length()
    if(this.n[g.ids[0]].shape==='ball'||dist>radius*1.41||g===this.held||g.rb.rigged&&g.rb.isFixed())continue
    if(g.frozen)this.wake(g)
