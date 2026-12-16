@@ -1,0 +1,166 @@
+import {remainingFinish} from './materials.js'
+import * as T from './three.module.js'
+const noise=(x,y,z)=>{
+ const v=Math.sin(x*131.27+y*318.15+z*291.78)*4817.07
+ return v-Math.floor(v)
+}
+import {deformGeometry} from './dent-mesh.js'
+// The scar follows the original material coordinates through every bend.
+// Two scales of noise expose aggregate and splintering along radial cracks.
+export const fragment=`
+ varying vec3 vRest;
+ uniform vec4 footprint[6];
+ uniform vec3 impactAxis[6];
+ uniform int scarCount;
+ uniform float ductile;
+ float grit(vec3 p){
+   p=fract(p*.1031);p+=dot(p,p.yzx+33.33);
+   return fract((p.x+p.y)*p.z);
+ }
+ float irregular(vec3 p){
+   vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+   vec3 x=vec3(1,0,0),y=x.zxy,z=x.yzx;
+   return mix(mix(mix(grit(i),grit(i+x),f.x),mix(grit(i+y),grit(i+x+y),f.x),f.y),
+     mix(mix(grit(i+z),grit(i+x+z),f.x),mix(grit(i+y+z),grit(i+x+y+z),f.x),f.y),f.z);
+ }
+`
+export const damage=`
+ float crumb=irregular(vRest*73.);
+ float block=irregular(vRest*24.);
+ float coarse=irregular(vRest*11.);
+ float dust=grit(floor(vRest*390.));
+ float shade=1.,chip=0.,fissure=0.;
+ for(int j=0;j<6;j++){
+  if(j>=scarCount)break;
+  vec3 axis=abs(impactAxis[j]);
+  vec3 d=(vRest-footprint[j].xyz)/footprint[j].w;
+  float t=length(d);
+  if(t>1.66)continue;
+  float power=length(axis);
+  float fall=clamp(power*1.65,0.,1.);
+  float edge=t+.29*(coarse-.5)+.24*(block-.5)+.15*(crumb-.5);
+  if(ductile>.5){
+   float worn=(1.-smoothstep(.15,.27,edge))*(.76+.24*dust);
+   float tear=1.-smoothstep(.0,.044,abs(edge-.64));
+   chip=max(chip,fall*max(worn,tear*smoothstep(.46,.72,crumb)));
+   shade*=1.-.61*(1.-smoothstep(.0,.61,t))*fall;
+  }else{
+   vec2 plane=axis.x>.01?d.yz:axis.y>.01?d.xz:d.xy;
+   float a=atan(plane.y,plane.x+.00001);
+   float jag=(coarse-.5)*1.5+(block-.5)*.81+(crumb-.5)*.36;
+   float branches=abs(sin(a*4.+jag+.48*sin(a*5.+t*3.)));
+   float fork=abs(sin(a*8.+jag+.85*t));
+   float f=(1.-smoothstep(.014,.099,branches*max(t,.3)))*(1.-smoothstep(.54,1.62,t+.42*(coarse-.5)));
+   f+=.52*(1.-smoothstep(.015,.11,fork))*(1.-smoothstep(.2,.8,t));
+   fissure=max(fissure,min(1.,f)*fall);
+   chip=max(chip,(1.-smoothstep(.53,.58,edge))*fall);
+   shade*=1.-fall*.71*(1.-smoothstep(0.,.78,edge));
+  }
+ }
+ vec3 raw=ductile>.5?vec3(.69,.72,.75)*(.46+.54*crumb):vec3(.38,.318,.264)*(.24+.86*crumb+.44*dust);
+ diffuseColor.rgb=mix(diffuseColor.rgb,raw,chip)*max(.14,shade)*(1.-.89*fissure);
+`
+function surface(p,hits,mats){
+ const mat=new T.MeshPhongMaterial({map:mats[p.mat].map,color:p.color,specular:p.mat==='metal'?0x959697:0x101010,shininess:p.mat==='metal'?34:6,flatShading:p.mat==='concrete'})
+ const fp=[],axes=[]
+ for(let i=0;i<6;i++){
+  const h=hits[i]||[0,0,0,0,1,0]
+  fp.push(new T.Vector4(...h.slice(0,3),h[4]));axes.push(new T.Vector3().setComponent(h[3],h[5]))
+ }
+ mat.customProgramCacheKey=()=>'plastic-scar-52-'+p.mat
+ mat.onBeforeCompile=s=>{
+  Object.assign(s.uniforms,{footprint:{value:fp},impactAxis:{value:axes},scarCount:{value:hits.length},ductile:{value:p.mat==='metal'?1:0}})
+  s.vertexShader='attribute vec3 rest; varying vec3 vRest;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vRest=rest;')
+  s.fragmentShader=fragment+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+damage)
+  if(mats[p.mat].weatherMap){
+   s.uniforms.weatherAtlas={value:mats[p.mat].weatherMap}
+   s.uniforms.home={value:new T.Vector3(p.x,p.y,p.z)}
+   s.vertexShader='uniform vec3 home; varying vec3 vOld;\n'+s.vertexShader.replace('vRest=rest;',`
+    vRest=rest;
+    vec3 src=home+rest;
+    bool side=abs(normal.x)>.5,top=abs(normal.y)>.5;
+    vec2 facade=vec2(side?src.z:src.x,top?src.z:src.y);
+    vec2 delta=top?vec2(0.,home.y):vec2(side?home.x:home.z,0.);
+    vOld=vec3(facade*vec2(.237,.307)+delta*.173,src.y);
+   `)
+   s.fragmentShader='varying vec3 vOld;\n'+remainingFinish(mats)+s.fragmentShader.replace('#include <color_fragment>',
+    '#include <color_fragment>\n diffuseColor.rgb=oldSurface(diffuseColor.rgb,'+Object.keys(mats).indexOf(p.mat)+'.,sampledDiffuseColor.r,vOld);\n')
+  }
+ }
+ const heavy=hits.some(h=>h[5]>.95)
+ const mesh=new T.Mesh(deformGeometry(p,hits,heavy?13:6),mat)
+ if(p.mat==='concrete'&&p.core&&heavy)reinforce(mesh,p,hits)
+ return mesh
+}
+// Embed a ribbed cage behind the original cover. The dent itself reveals
+// the rods, and they share the member transform during progressive collapse.
+function reinforce(mesh,p,hits){
+ const dims=[p.w,p.h,p.d],k=dims.indexOf(Math.max(...dims)),h=hits[0],n=h[3]
+ if(k===n||dims[n]<.24||dims[k]<.7||Math.min(...dims)<.08)return
+ const u=3-k-n
+ const steel=new T.MeshPhongMaterial({color:0x6e4130,specular:0xc19171,shininess:14})
+ const profile=[]
+ const ribs=Math.min(94,Math.ceil(dims[k]/.018))
+ for(let r=0;r<=ribs;r++)profile.push(new T.Vector2(.0097+(r%2)*.002,(r/ribs-.5)*dims[k]))
+ const shape=new T.LatheGeometry(profile,8)
+ const q=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,1,0),new T.Vector3().setComponent(k,1))
+ const rods=new T.InstancedMesh(shape,steel,4)
+ let j=0
+ for(const side of [-1,1])for(const dir of [-1,1]){
+  const pos=new T.Vector3().setComponent(u,dir*Math.min(.092,dims[u]*.31)).setComponent(n,side*(dims[n]*.5-.056))
+  rods.setMatrixAt(j++,new T.Matrix4().makeRotationFromQuaternion(q).setPosition(pos))
+ }
+ rods.receiveShadow=true;mesh.add(rods)
+}
+function ball(mats){
+ const geometry=new T.SphereGeometry(.5,100,64)
+ const c=new T.Color(),colors=[],pos=geometry.attributes.position
+ for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i),y=Math.abs(pos.getY(i)),z=pos.getZ(i)
+  const stripe=y<.115&&y>.09||y<.079&&Math.sin(Math.atan2(x,z)*11+pos.getY(i)*20)>0
+  c.set(stripe?0xf69c19:0x35414c).multiplyScalar(.58+.74*noise(x,y,z))
+  colors.push(c.r,c.g,c.b)
+  if(y<.1)pos.setXYZ(i,x*1.018,pos.getY(i),z*1.018)
+ }
+ geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+ const m=new T.MeshPhongMaterial({map:mats.metal.map,vertexColors:true,shininess:22,specular:0x969690})
+ return new T.Mesh(geometry,m)
+}
+export function damageView(scene,mats){
+ const active=new Map(),unit=new T.Matrix4()
+ function free(a){
+  const m=active.get(a)
+  if(m){scene.remove(m);m.traverse(o=>{o.geometry.dispose();o.material.dispose();if(o.isInstancedMesh)o.dispose()});active.delete(a)}
+ }
+ function show(a,xray){
+  const round=a.p.shape==='ball',count=a.revision||0
+  if(!round&&!count&&!active.has(a))return false
+  let m=active.get(a)
+  if(a.hidden||xray||!round&&!count||a.idx<0){if(m)m.visible=false;return false}
+  if(!m||m.version!==count){
+   free(a)
+   // Never replace an on-screen crater with the original instance. A
+   // culled surface can be reconstructed from the current replay revision.
+   if(!round&&active.size>=68){
+    for(const [old,obj] of active){
+     if(old.p.shape!=='ball'&&(old.hidden||old.idx<0||!obj.visible))free(old)
+     if(active.size<60)break
+    }
+   }
+   const p=a.p
+   m=round?ball(mats):surface(p,a.history.get(count),mats)
+   m.matrixAutoUpdate=false;m.version=count;m.castShadow=m.receiveShadow=true
+   active.set(a,m);scene.add(m)
+  }
+  m.matrix.copy(a.current)
+  if(!round)m.matrix.multiply(unit.makeScale(1/a.p.w,1/a.p.h,1/a.p.d))
+  m.matrixWorldNeedsUpdate=true;m.visible=true
+  return true
+ }
+ function stain(a,hits){
+  if(!a.history)a.history=new Map()
+  a.revision=(a.revision||0)+1
+  a.history.set(a.revision,hits)
+ }
+ return {show,stain,cull(){for(const [a,m] of active)if(a.idx<0||a.hidden){m.visible=false;if(active.size>60)free(a)}},reset(){for(const a of active.keys())free(a)}}
+}

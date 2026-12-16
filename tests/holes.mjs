@@ -1,0 +1,26 @@
+import {Simulation,init} from '../docs/simulation.js'
+import {streetPlan} from '../docs/blueprint.js'
+import {Vector3} from '../docs/three.core.js'
+import assert from 'node:assert/strict'
+await init()
+const V=(...a)=>new Vector3(...a)
+const sim=new Simulation(streetPlan(),[],[0,.87,16])
+const p=sim.n.find(p=>p.lot===1&&p.mat==='siding'&&p.z>4&&p.y>1.4&&p.y<2.8&&p.w>1.5&&p.x>0)
+console.log('impact',p)
+const origin=V(p.x,p.y,p.z+.48),dir=V(0,0,-1)
+const hit=sim.cast(origin,dir,1)
+assert.equal(hit.id,p.id)
+sim.fire(0,origin,dir,false);sim.step()
+assert(sim.rims.has(p.id))
+const rem=sim.rims.get(p.id)
+assert(rem.size>=3)
+for(const id of rem)assert(!sim.owners[id]&&sim.colliders[id].isValid()&&sim.n[id].faces.length>3)
+const cast=(v,d)=>sim.world.castRay({origin:v,dir:d},.535,true,undefined,undefined,sim.cap,undefined,c=>rem.has(sim.byHandle.get(c.handle)))
+assert(!cast(origin,dir),'hole must be open through panel')
+assert(cast(origin.clone().add(V(.59,0,0)),dir),'attached edge should remain solid')
+console.log('open center, solid rim, live cells',rem.size)
+sim.explode(origin)
+sim.step()
+assert(!sim.rims.has(p.id))
+console.log('Rim released. Fractures',sim.fractures,'shards',sim.n.length-sim.base)
+sim.dispose()

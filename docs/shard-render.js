@@ -1,0 +1,281 @@
+// Fractured geometry is uploaded once. Only one row in a transform texture
+// changes when a fragment moves. Glass gets its own reflective, blended pass.
+import * as T from './three.module.js'
+import {scarFaces} from './scar-pieces.js'
+import {fragment,damage} from './scars.js'
+import {floorShader,remainingFinish} from './materials.js'
+import {isPlankFloor,boardCount} from './fracture.js'
+
+// Only fractured, previously dented members need this shader. Keep the
+// same crack field in original material space even on a rotating fragment.
+const scarGLSL=fragment.slice(fragment.indexOf('float grit'))+'\nvarying vec3 vRest; flat varying int scarRow; uniform highp sampler2D scars;\n'
+const scarShade=damage.replaceAll('impactAxis[j]','texelFetch(scars,ivec2(2+2*j,scarRow),0).xyz')
+ .replaceAll('footprint[j]','texelFetch(scars,ivec2(1+2*j,scarRow),0)')
+
+const vector=()=>new T.Vector3()
+const x=vector(),y=vector(),z=vector(),n=vector(),tint=new T.Color(),dust=new T.Color()
+const mulberry=(i)=>((Math.imul(i,1664525)+1013904223)>>>0)/4294967296
+function aggregate(i){
+ i=Math.imul(i^(i>>>16),0x7feb352d)
+ i=Math.imul(i^(i>>>15),0x846ca68b)
+ return ((i^(i>>>16))>>>0)/4294967296
+}
+const raw={wood:0xffd490,siding:0xf3ce98,roof:0xb3a28d,brick:0xe9ae85,metal:0xe8edf1,concrete:0xe5d8c7,plaster:0xfff8e7,glass:0xdcffff,paint:0xf1ce99,fabric:0xe6d4bf}
+const identity=new T.Quaternion(),size=256
+// All source materials are neutral grayscale maps, tinted per vertex. Store
+// their red channel only, with a shared texture array and independent repeats.
+function makeArray(mats){
+ const images=Object.values(mats),data=new Uint8Array(size*size*(images.length+2))
+ for(let i=0;i<images.length;i++){
+  const src=images[i].map.image,r=src.width/size
+  for(let j=0;j<size;j++)for(let k=0;k<size;k++){
+   const index=((j*r|0)*src.width+(k*r|0))*4
+   let c=src.data[index]
+   if(r===2)c=(c+src.data[index+4]+src.data[index+src.width*4]+src.data[index+src.width*4+4])*.25
+   data[i*size*size+j*size+k]=c*c/255
+  }
+ }
+ // End grain and crumbly aggregate only occur on fresh cross sections.
+ // Pack both together with siding etc so every opaque shard is one pass.
+ const start=images.length*size*size
+ for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+  const u=i/size,v=j/size,k=i+j*size
+  const speck=aggregate(k),pit=aggregate(93155+(i>>2)+(j>>2)*64)
+  const ring=(Math.sin(u*6.283)*.86+Math.cos(v*6.283)*1.24+.034*Math.sin((u-v)*18.85))*31
+  const grain=Math.max(0,Math.sin(ring))**4
+  data[start+k]=195+51*speck-79*grain-(speck<.044?72:0)
+  data[start+size*size+k]=91+94*speck+68*pit-(speck<.08?48:0)-(pit<.12?40:0)
+ }
+ const map=new T.DataArrayTexture(data,size,size,images.length+2)
+ map.format=T.RedFormat;map.wrapS=map.wrapT=T.RepeatWrapping
+ map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
+ map.generateMipmaps=true;map.needsUpdate=true
+ return map
+}
+function patch(mat,poses,tiles,depth=false,glass=false,mats,scars){
+ mat.customProgramCacheKey=()=>depth?'wreckDepth2':glass?'wreckGlass5':scars?'wreckCrater':'wreckSkin3'
+ mat.onBeforeCompile=s=>{
+  s.uniforms.wreckPose={value:poses}
+  s.vertexShader=`
+    uniform highp sampler2D wreckPose;
+    attribute vec2 slotLayer;
+    varying vec3 vTile;
+  `+s.vertexShader.replace('#include <uv_vertex>',`
+    #include <uv_vertex>
+    int row=int(slotLayer.x);
+    vec4 a0=texelFetch(wreckPose,ivec2(0,row),0);
+    vec4 a1=texelFetch(wreckPose,ivec2(1,row),0);
+    vec4 a2=texelFetch(wreckPose,ivec2(2,row),0);
+    vec4 a3=texelFetch(wreckPose,ivec2(3,row),0);
+    mat3 basis=mat3(a0.xyz,a1.xyz,a2.xyz);
+    vTile=vec3(uv,slotLayer.y${glass?' + (a0.w > 0.0 ? 64.0 : 0.0)':''});
+  `).replace('#include <beginnormal_vertex>',`
+    #include <beginnormal_vertex>
+    objectNormal=basis*objectNormal;
+  `).replace('#include <begin_vertex>',`
+    vec3 transformed=basis*position+a3.xyz;
+  `)
+  if(depth)return
+  s.vertexShader=s.vertexShader.replace('#include <color_vertex>',`
+    #include <color_vertex>
+    if(a0.w>0.)vColor.rgb=vec3(a0.w,a1.w,a2.w);
+  `)
+  // Reserve the upper layer bits for fracture edges and X-ray. The
+  // reflection lobe follows the world sun as the shards tumble.
+  if(glass){
+   s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
+    if(vTile.z<64.){
+      vec3 glassEye=normalize(vViewPosition);
+      #if NUM_DIR_LIGHTS > 0
+        vec3 glassSun=directionalLights[0].direction;
+      #else
+        vec3 glassSun=mat3(viewMatrix)*vec3(-.485071,.727607,.485071);
+      #endif
+      float glassEdge=step(32.,vTile.z);
+      float grazing=1.-abs(dot(glassEye,normal));
+      float fresnel=grazing*grazing*grazing;
+      float spark=pow(max(dot(reflect(-glassEye,normal),glassSun),0.),94.);
+      outgoingLight+=vec3(.42,.72,.88)*(.35*fresnel+.54*glassEdge)+vec3(2.5,2.34,2.1)*spark;
+      diffuseColor.a=min(.98,.36+.48*fresnel+.51*glassEdge+.61*spark);
+    }
+    #include <opaque_fragment>
+   `)
+  }
+  s.uniforms.wreckTiles={value:tiles}
+  s.fragmentShader='uniform highp sampler2DArray wreckTiles; varying vec3 vTile;\n'+s.fragmentShader
+  if(glass){
+   s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','diffuseColor.rgb*=texture(wreckTiles,vec3(vTile.xy,mod(vTile.z,32.))).rrr;')
+   return
+  }
+  s.uniforms.plankMap={value:mats.wood.map}
+  s.uniforms.weatherAtlas={value:mats.wood.weatherMap}
+  s.vertexShader='attribute vec3 oldUV; varying vec3 vOld;\n'+s.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\n vOld=oldUV/512.;')
+  s.fragmentShader='varying vec3 vOld;\n'+remainingFinish(mats)+floorShader+s.fragmentShader.replace('#include <color_fragment>',`
+    #include <color_fragment>
+    float kind=floor(vTile.z+.5);
+    if(kind==64.)diffuseColor.rgb=plankFinish(diffuseColor.rgb,vTile.xy);
+    else{
+     float texel=texture(wreckTiles,vec3(vTile.xy,mod(kind,32.))).r;
+     diffuseColor.rgb*=texel;
+     if(kind<16.)diffuseColor.rgb=oldSurface(diffuseColor.rgb,kind,texel,vOld);
+    }
+  `)
+  if(scars){
+   s.uniforms.scars={value:scars}
+   s.vertexShader='attribute vec3 rest; varying vec3 vRest; flat varying int scarRow;\n'+s.vertexShader
+    .replace('int row=int(slotLayer.x);','int row=int(slotLayer.x); vRest=rest; scarRow=slotLayer.y>=96. ? -1 : row;')
+    .replace('if(a0.w>0.)vColor.rgb','if(a0.w>0.)scarRow=-1; if(a0.w>0.)vColor.rgb')
+   s.fragmentShader=scarGLSL+s.fragmentShader.replace('#include <alphamap_fragment>',
+    'if(scarRow>=0){ vec2 meta=texelFetch(scars,ivec2(0,scarRow),0).xy; int scarCount=int(meta.x); float ductile=meta.y;\n'+scarShade+'\n}\n#include <alphamap_fragment>')
+  }
+ }
+}
+const slots=768
+function page(scene,mats,tiles,glass,capacity,scarred){
+ const data=new Float32Array(slots*16)
+ const poses=new T.DataTexture(data,4,slots,T.RGBAFormat,T.FloatType)
+ poses.needsUpdate=true
+ const geometry=new T.BufferGeometry()
+ const attr=(key,width,Type=Float32Array,normalized=false)=>{
+  const a=new T.BufferAttribute(new Type(capacity*width),width,normalized)
+  geometry.setAttribute(key,a)
+  return a
+ }
+ const position=attr('position',3),normal=attr('normal',3,Int8Array,true),uv=attr('uv',2),color=attr('color',3,Uint8Array,true),slotLayer=attr('slotLayer',2,Uint16Array)
+ const oldUV=glass?null:attr('oldUV',3,Int16Array)
+ const rest=scarred?attr('rest',3):null
+ const scars=scarred?new T.DataTexture(new Float32Array(slots*52),13,slots,T.RGBAFormat,T.FloatType):null
+ const material=glass?mats.glass.clone():new T.MeshPhongMaterial({shininess:8,specular:0x0b0b09})
+ material.map=null;material.vertexColors=true
+ patch(material,poses,tiles,false,glass,mats,scars)
+ const mesh=new T.Mesh(geometry,material)
+ mesh.frustumCulled=false;mesh.receiveShadow=true;mesh.castShadow=!glass
+ if(!glass){
+  mesh.customDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking})
+  patch(mesh.customDepthMaterial,poses,tiles,true)
+ }
+ scene.add(mesh)
+ return {
+  mesh,poses,data,oldUV,rest,scars,position,normal,uv,color,slotLayer,capacity,
+  used:0,count:0,uploaded:0,visible:0,live:0,
+  flush(){
+   mesh.visible=this.visible>0
+   if(!mesh.visible)return
+   poses.needsUpdate=true
+   if(this.used===this.uploaded)return
+   for(const a of Object.values(geometry.attributes)){
+    a.addUpdateRange(this.uploaded*a.itemSize,(this.used-this.uploaded)*a.itemSize)
+    a.needsUpdate=true
+   }
+   this.uploaded=this.used
+   geometry.setDrawRange(0,this.used)
+  },
+  dispose(){scene.remove(mesh);poses.dispose();scars?.dispose();geometry.dispose();material.dispose();mesh.customDepthMaterial?.dispose()}
+ }
+}
+export function shardRenderer(scene,mats){
+ const layers=Object.keys(mats),pages=new Set(),dirty=new Set()
+ const tiles=makeArray(mats)
+ // Keep fast-expiring effects out of long-lived structural batches. That
+ // lets the entire effect page disappear when its last particle settles.
+ const current=Array(8).fill(null)
+ function add(p){
+  const clear=p.mat==='glass',scarred=!clear&&!!p.scars?.length,boards=isPlankFloor(p)?boardCount(p):0
+  const faces=scarred?scarFaces(p):p.faces,count=faces.reduce((s,f)=>s+Math.max(0,f.xyz.length-6),0)
+  const key=(p.transient?2:0)+(clear?1:0)+(scarred?4:0)
+  let batch=current[key]
+  if(!batch||batch.count>=slots||batch.used+count>batch.capacity){
+   batch=page(scene,mats,tiles,clear,Math.max(count,clear?16384:32768),scarred)
+   batch.key=key;current[key]=batch
+   pages.add(batch)
+  }
+  batch.live++
+  const slot=batch.count++,dims=p.originalSize||[p.w,p.h,p.d],off=p.uvOffset||[0,0,0]
+  const home=vector().fromArray(off).applyQuaternion(p.r||identity).negate().add(p)
+  const variant=mulberry(Math.imul(p.id,275327))
+  if(scarred){
+   const a=batch.scars.image.data,at=slot*52
+   a[at]=p.scars.length;a[at+1]=p.mat==='metal'?1:0
+   p.scars.forEach(([x,y,z,k,r,power],i)=>{
+    const o=at+4+i*8
+    a[o]=x;a[o+1]=y;a[o+2]=z;a[o+3]=r;a[o+4+k]=power
+   })
+   batch.scars.needsUpdate=true
+  }
+  for(const {xyz,cut,steel,steelTip,rest=xyz} of faces){
+   if(xyz.length<9)continue
+   const mat=steel?'metal':cut&&!clear&&p.mat!=='metal'?(['wood','siding','paint'].includes(p.mat)?'wood':'concrete'):p.mat
+   const repeat=mats[mat].map.repeat
+   x.fromArray(rest)
+   for(let j=3;j<xyz.length-3;j+=3){
+    y.fromArray(rest,j).sub(x);z.fromArray(rest,j+3).sub(x)
+    n.crossVectors(y,z)
+    if(n.lengthSq()>1e-15)break
+   }
+   if(n.lengthSq()<=1e-15)continue
+   n.normalize()
+   const axis=Math.abs(n.x)>Math.abs(n.y)?(Math.abs(n.x)>Math.abs(n.z)?0:2):(Math.abs(n.y)>Math.abs(n.z)?1:2)
+   let u=axis===0?2:0,v=axis===1?2:1
+   if(((mat==='wood'||mat==='metal'||mat==='paint')&&dims[v]>dims[u])||(mat==='roof'&&axis===1))[u,v]=[v,u]
+   const end=cut&&mat==='wood'&&dims[axis]>dims[u]
+   const rough=(cut&&mat==='concrete')||mat==='brick'
+   const floor=boards&&axis===1&&!cut
+   const layer=floor?64:steel?96+layers.indexOf(mat):end?layers.length:rough?layers.length+1:layers.indexOf(mat)
+   tint.set(p.color)
+   if(steel)tint.set(steelTip?0xe2aa7a:0x884127)
+   else if(cut)tint.lerp(dust.set(raw[p.mat]||0xf4d5ab),clear?.96:.78).multiplyScalar(.89+variant*.2)
+   const us=end?3.4:rough?2.6:repeat.x*(cut?2.8:1),vs=end?3.4:rough?2.6:repeat.y*(cut?2.1:1)
+   // Convex faces are triangle fans, with flat normals across the whole face.
+   for(let j=3;j<xyz.length-3;j+=3)for(let k=0;k<3;k++){
+    const src=k===0?0:j+3*(k-1),dst=batch.used++
+    if(scarred){
+     batch.rest.setXYZ(dst,rest[src]+off[0],rest[src+1]+off[1],rest[src+2]+off[2])
+     if(k===0&&rest!==xyz){
+      x.fromArray(xyz)
+      n.crossVectors(y.fromArray(xyz,j).sub(x),z.fromArray(xyz,j+3).sub(x)).normalize()
+     }
+    }
+    batch.position.setXYZ(dst,xyz[src],xyz[src+1],xyz[src+2])
+    batch.normal.setXYZ(dst,n.x,n.y,n.z)
+    const s=(rest[src+u]+off[u]+dims[u]*.5)*(floor?1:us),t=(rest[src+v]+off[v]+dims[v]*.5)*(floor?boards/dims[v]:vs)
+    batch.uv.setXY(dst,s,t)
+    if(!clear&&!floor&&!cut){
+     const h=home.y+rest[src+1]+off[1]
+     const a=(axis===0?home.z+rest[src+2]+off[2]:home.x+rest[src]+off[0])*.237+(axis===1?0:axis===0?home.x:home.z)*.173
+     const b=axis===1?(home.z+rest[src+2]+off[2])*.307+home.y*.173:h*.307
+     batch.oldUV.setXYZ(dst,Math.round(512*a),Math.round(512*b),Math.round(512*h))
+    }
+    const shade=cut?.72+.44*mulberry(Math.imul(src+17*p.id,85297)):1
+    batch.color.setXYZ(dst,Math.min(1,tint.r*shade),Math.min(1,tint.g*shade),Math.min(1,tint.b*shade))
+    batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel?32:0))
+   }
+  }
+  return {batch,slot,visible:false}
+ }
+ function set(ref,matrix,xColor,hide,retire=false){
+  const {batch,slot}=ref
+  if(!batch)return
+  const visible=!hide
+  if(ref.visible!==visible){ref.visible=visible;batch.visible+=visible?1:-1}
+  // X-ray can temporarily conceal every shard in a draw. Reclaim GPU
+  // allocations only when the last shard on the page has actually gone.
+  if(retire){
+   ref.batch=null
+   if(--batch.live===0){
+    dirty.delete(batch);pages.delete(batch);batch.dispose()
+    if(current[batch.key]===batch)current[batch.key]=null
+    return
+   }
+  }
+  const o=16*slot,a=batch.data
+  if(hide)a.fill(0,o,o+16)
+  else{
+   matrix.toArray(a,o)
+   if(xColor){a[o+3]=xColor.r;a[o+7]=xColor.g;a[o+11]=xColor.b}
+  }
+  dirty.add(batch)
+ }
+ function flush(){for(const b of dirty)b.flush();dirty.clear()}
+ function reset(){for(const b of pages)b.dispose();pages.clear();current.fill(null);dirty.clear()}
+ return {add,set,flush,reset}
+}

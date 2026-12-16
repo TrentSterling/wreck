@@ -1,0 +1,31 @@
+import {foundry} from './foundry.js'
+import {gantry} from './gantry.js'
+import {streetPlan,structural,utilities} from './blueprint.js'
+import {districts} from './layout.js'
+import {buildCottage} from './cottages.js'
+import {buildUrban} from './urban.js'
+
+export function cityPlan(){
+ const original=streetPlan(),{nodes,lots}=original,edges=Array.from(original.edges)
+ for(let h=3;h<districts.length;h++){
+  const site=districts[h],start=nodes.length,{x:cx,z:cz,kind,seed,facing}=site
+  function add(x,y,z,w,height,d,mat,color,role,rz=0,rx=0,shape){
+   const id=nodes.length
+   if(!(w>0&&height>0&&d>0&&Number.isFinite(x+y+z+rx+rz)))throw Error('Bad member '+id+' at '+site.address)
+   // Rotate reverse lots by half a turn so their signs face the street.
+   nodes.push({id,x:x*facing+cx,y,z:cz+z*facing,w,h:height,d,mat,color,role,rz:rz*facing,rx:rx*facing,lot:h,shape,core:structural.has(role)})
+   return id
+  }
+  const link=(a,b)=>{
+   if(a<start||b<start||!nodes[a]||!nodes[b])throw Error('Bad joint in '+site.address)
+   if(a!==b)edges.push(a,b)
+  }
+  const build=(kind==='ranch'||kind==='villa')?buildCottage:buildUrban
+  if(kind==='foundry')foundry(add,link)
+  else if(kind==='gantry')gantry(add,link)
+  else build(kind,seed,add,link)
+  utilities(nodes,add,link)
+  lots.push([start,nodes.length])
+ }
+ return {nodes,edges:new Uint32Array(edges),lots,sites:districts}
+}

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#191d20"><title>WRECK ESTATE 5.2</title><link rel="stylesheet" href="./style.css">
+<meta name="description" content="Pry loose a brick, split floorboards, or bring down a city block in a first-person demolition sandbox. Play in a desktop browser with a mouse and keyboard.">
+<link rel="canonical" href="https://tront.xyz/wreck/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tront">
+<meta property="og:title" content="WRECK ESTATE">
+<meta property="og:description" content="Pry loose a brick, split floorboards, or bring down a city block in a first-person demolition sandbox. Play in a desktop browser with a mouse and keyboard.">
+<meta property="og:url" content="https://tront.xyz/wreck/">
+<meta property="og:image" content="https://tront.xyz/wreck/cover.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="First person demolition sandbox"></canvas>
+<div id="vignette"></div>
+<header>
+ <h1>WRECK <em>ESTATE</em></h1><div id="address">Sycamore St</div>
+ <div id="menu">
+ <button id="sandboxToggle" aria-label="Sandbox" title="Sandbox tools and vehicles (Q)"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zm0 10 9-5m-9 5L3 7m9 5v10M7.5 4.5l9 5"/></svg><span>Sandbox</span><kbd>Q</kbd></button>
+ <button id="mapToggle" title="City map (G)" aria-label="City map"><svg viewBox="0 0 24 24"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 3v16M15 5v16"/></svg><span>Map</span><kbd>G</kbd></button>
+ <button id="replayToggle" aria-label="Instant replay" title="Instant replay (Y)"><svg viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 4v6h6"/><path d="M11 9v7l5-3.5Z" fill="currentColor" stroke-width="1"/></svg></button>
+ <button id="audio" aria-label="Toggle sound" title="Sound (M)"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/><path id="waves" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path id="off" d="m16 9 6 6m0-6-6 6"/></svg></button>
+ <button id="help" aria-label="Controls and settings" title="Controls (H)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 1 1 4.4 2.5Q12 12 12 14m0 2.8v.1"/></svg></button>
+ <button id="full" aria-label="Full screen" title="Full screen (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg></button>
+ <button id="reset" title="Rebuild city (R)"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 6M4 4v6h6"/></svg>Reset <kbd>R</kbd></button>
+ </div>
+</header>
+<main>
+ <div id="stats"><div class="meterhead">City damage <b id="percent">0%</b></div><div class="track"><div id="bar"></div></div></div>
+ <button id="hoist" title="Release the crane's wrecking ball"><kbd>N</kbd> Drop ball</button>
+ <button id="fly" title="Toggle flight (V)"><kbd>V</kbd><span>Fly</span></button><div id="modes">
+ <button id="xray"><kbd>X</kbd>X-ray</button><button id="slow"><kbd>T</kbd>Slow-mo</button>
+ </div>
+ <section id="rack" aria-label="Select tool">
+  <button data-tool="0" title="Hammer (1)" aria-label="Hammer"><i>1</i><svg viewBox="0 0 88 50"><g transform="rotate(35 45 22)"><path d="M41 5h8v42h-8zM24 4h42v14H24zM21 3h5v16h-5zM65 3h5v16h-5z"/><path class="mark" d="M42 21h6M42 36h6M42 39h6M42 42h6"/></g></svg></button>
+  <button data-tool="1" class="selected" title="Launcher (2)" aria-label="Launcher"><i>2</i><svg viewBox="0 0 88 50"><g transform="rotate(-16 45 25)"><path d="M8 15h6v19H8zm8 2h11v15H16zm13-1h27v17H29zm29 1h14v15H58zm16-2h6v19h-6zM35 32h9l-4 10h-6zm20 0h6l4 8h-6zM33 10h17v4H33zm4 3h8v4h-8zM25 32h8l-4 5h-7z"/><path class="mark" d="M33 20h17m-17 3h10m21-4v11m4-11v11"/></g></svg></button>
+  <button data-tool="2" title="Grabber (3)" aria-label="Grabber"><i>3</i><svg viewBox="0 0 88 50"><g transform="rotate(-18 45 25)"><path d="M17 15h20v20H17zM9 17h6v16H9zm30 0h16v16H39zm18-3h5v22h-5zM45 15V9h19l10 7-3 3-10-5H50zm0 20v6h19l10-7-3-3-10 5H50zM23 34h10l-6 10h-7zM64 21h8v8h-8z"/><path class="mark" d="M21 20h12m-12 4h12M43 19v12m5-12v12"/></g></svg></button>
+  <button id="special" aria-label="Sandbox tools"></button>
+  <div id="toolname">Launcher</div>
+ </section>
+ <div id="hint"></div>
+ <section id="dash"><div><b id="vehicle"></b><span id="speed"></span><button id="exitCar"><kbd>E</kbd> Exit</button></div><small id="driveHint"></small></section>
+ <button id="start" disabled><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg><span id="cta">Building city</span></button>
+ <section id="scanner"><div>Structural X-ray</div><span>Supported</span><span>Joints</span><span>Damaged</span><span>Detached</span></section>
+ <div id="scanTarget" hidden><strong></strong><div></div></div><div id="cross"><b></b></div><div id="toast" role="status"></div>
+ <div id="touch"><div id="pad"><div></div></div><button id="descend">Down</button><button id="jump">Jump</button><div id="machinery"><button data-machine="KeyI">Raise</button><button data-machine="KeyK">Lower</button><button data-machine="KeyJ">Left</button><button data-machine="KeyL">Right</button><button data-machine="KeyU">Curl +</button><button data-machine="KeyO">Curl −</button></div><button id="lift">Lift</button><button id="slam">Slam</button><button id="use">Use</button></div>
+ <pre id="debug" hidden></pre>
+</main>
+<section id="replay" hidden>
+ <div id="replayCaption"><i></i> Instant replay</div>
+ <div class="filmbar"><label>Drag to look · WASD to move · Space / C for height</label>
+ <div><button id="run">Pause</button><button id="follow">Free cam</button><button id="rate">½×</button><input aria-label="Replay timeline" id="timeline" type="range" min="0" step="0.01"><output id="stamp"></output><button id="live">Back to live <kbd>Y</kbd></button></div></div>
+</section>
+<dialog id="sandbox" aria-label="Sandbox tools">
+ <div class="row"><h2>Sand<em>box</em></h2><button id="closeSandbox" aria-label="Close sandbox">×</button></div>
+ <div id="cards"></div>
+ <div id="tip">Choose a tool and click to use it. Pick a vehicle to take the wheel.</div>
+</dialog>
+<dialog id="cityMap" aria-label="City map">
+ <div class="row"><h2>City <em>map</em></h2><button id="closeMap" aria-label="Close map">×</button></div>
+ <p>Choose a building or jump straight to a material.</p>
+ <div id="jumpTo"></div>
+ <div id="roadWrap"><div id="roadLabels"></div><div id="cityBlocks"><div id="mapGrid"></div><i id="you"></i></div></div>
+ <div class="row" id="selectionRow"><strong id="selection"></strong><span id="condition"></span></div>
+ <div id="legend"><span class="dock">Foundry 5</span><span class="home">Homes</span><span class="retail">Shops</span><span class="factory">Industrial</span><span class="apt">Apartments</span><span class="tall">Towers</span><span class="damaged">Damage</span></div>
+</dialog>
+<dialog id="controls">
+ <div class="row"><h2>Controls</h2><button id="close" aria-label="Close">×</button></div>
+ <dl>
+ <dt>Sandbox / Replay</dt><dd>Q · Y</dd>
+ <dt>Drop wrecking ball at Foundry 5</dt><dd>N</dd>
+ <dt>Enter / Exit vehicle</dt><dd>E</dd>
+ <dt>Drive / Brake</dt><dd>WASD · Space</dd>
+ <dt>Arm / Swing / Bucket</dt><dd>I K · J L · U O</dd>
+ <dt>Superhuman / Slam</dt><dd>4 · B</dd>
+ <dt>Lift / Punch / Throw</dt><dd>Right / Left click</dd>
+ <dt>Tornado / Fire / Water / Power</dt><dd>5 · 6 · 7 · 8</dd>
+ <dt>Move / Sprint / Jump</dt><dd>WASD · Shift · Space</dd>
+ <dt>Look around</dt><dd>Mouse or drag</dd>
+ <dt>Use tool</dt><dd>Left click</dd>
+ <dt>Hammer / Launcher / Grabber</dt><dd>1 · 2 · 3</dd>
+ <dt>Grab / Throw</dt><dd>Click twice</dd>
+ <dt>Adjust hold distance</dt><dd>Wheel</dd>
+ <dt>Drop object</dt><dd>Right click</dd>
+ <dt>Structural X-ray / Slow motion</dt><dd>X · T</dd>
+ <dt>Stats / Reset city</dt><dd>P · R</dd>
+ <dt>City map / Flight</dt><dd>G · V</dd>
+ <dt>Ascend / Descend</dt><dd>Space · C</dd>
+ <dt>Pause</dt><dd>Esc</dd>
+ </dl>
+ <div class="row"><label for="quality">Graphics</label><select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="balanced">Balanced</option><option value="lite">Performance</option></select></div>
+ <div class="row"><label for="sense">Look sensitivity</label><input id="sense" type="range" min=".4" max="2" value="1" step=".1"></div>
+ <button id="prof">Show performance stats</button>
+</dialog>
+<div id="boot">WRECK <em>ESTATE</em><div></div></div>
+<script type="module" src="./game.js"></script>
+</body></html>
