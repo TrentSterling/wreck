@@ -8,17 +8,17 @@ import {palette,tools,names,hints,glyph} from './sandbox.js'
 import {unpackFaces} from './transfer.js?v=55'
 import {scanner} from './scan.js?v=60'
 import * as T from './three.module.js'
-import {breathe,drain,meter,frameHistory} from './performance.js?v=60'
+import {breathe,drain,meter,frameHistory} from './performance.js?v=61'
 import {citySteps} from './city.js?v=60'
 import {districts,kindNames} from './layout.js?v=60'
 import {cityMap} from './map.js?v=60'
 import {buildStreetSteps} from './street.js?v=60'
-import {buildRendererAsync} from './render.js?v=60'
+import {buildRendererAsync} from './render.js?v=61'
 import {makeFinish,adaptiveQuality} from './finish.js?v=60'
 import {makeHands,HAMMER_CYCLE,HAMMER_CONTACT} from './hands.js'
-import {makeFX} from './effects.js?v=60'
+import {makeFX} from './effects.js?v=61'
 const $=id=>document.getElementById(id),V=(...a)=>new T.Vector3(...a),clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
-const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=60',import.meta.url),{type:'module'})
+const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=61',import.meta.url),{type:'module'})
 let initial,workerStats=[],startupMs=0
 worker.onmessage=({data})=>{if(data.error)fail(data.error);else initial=data}
 worker.onerror=e=>fail(e.message||'Simulation failed to load')
@@ -594,7 +594,7 @@ function loop(t){
   const [lost,broken,bodies,active,physics,hz,mode]=stats
   if(frames.length)frameRate=Math.round(frames.length*1000/frames.reduce((a,b)=>a+b,0))
   const p95=frames.sort((a,b)=>a-b)[Math.floor(.95*frames.length)]||0
-  if(profile)$('debug').textContent=[timing.line,'Bore        '+(workerStats[5]?.backend||'…')+' × '+(workerStats[5]?.calls||0)+' / '+(workerStats[5]?.cacheHits||0)+' cached','X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Triangles   '+renderer.info.render.triangles,'Shift+P     Save timings','Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
+  if(profile)$('debug').textContent=[timing.line,'Hammer      '+(workerStats[6]||0).toFixed(2)+' ms worker','Bore        '+(workerStats[5]?.backend||'…')+' × '+(workerStats[5]?.calls||0)+' / '+(workerStats[5]?.cacheHits||0)+' cached','X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Triangles   '+renderer.info.render.triangles,'Shift+P     Save timings','Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
   if(playing&&graphics.value==='auto'&&adaptive.observe(frames))pendingScale=true
   frames=[];lastStat=t
  }
@@ -605,8 +605,22 @@ await phase('Warming shaders')
 camera.position.copy(eye);aim()
 houses.draw(1,camera,quality(),0)
 hands.update(0,1,0,0,false,camera.aspect,0,camera.quaternion)
-houses.warm()
+const templates=houses.warm()
+templates.visible=true
+templates.position.copy(camera.position).addScaledVector(camera.getWorldDirection(V()),2)
+const contact=templates.position.clone()
+fx.hit(contact,'concrete',0x146869,.92)
+fx.fray(contact,'concrete',0x146869,.86)
+fx.update(.016)
+finish.air.burst(contact,.33);finish.air.advance(.016)
 await finish.prepare(scene,camera,quality())
+// Compilation alone skips texture uploads, depth variants and driver first draws.
+renderer.shadowMap.needsUpdate=true
+finish.render(scene,camera,quality(),false)
+templates.visible=false
+fx.reset();finish.air.reset()
+await phase('Preparing impacts')
+await fx.bake(breathe)
 await breathe(true)
 if(renderer.extensions.has('KHR_parallel_shader_compile'))await renderer.compileAsync(hands.scene,hands.camera)
 // Exercise a real first scan behind the loading screen, including pins,
