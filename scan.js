@@ -3,6 +3,8 @@ import {districts} from './layout.js'
 
 function memberName(p){
  if(p.faces)return 'Fragment'
+ if(p.tier)return p.tier===1?'Gallery support':'Upper deck support'
+ if(p.span)return p.span.level===1?'Gallery slab':'Upper deck slab'
  const site=districts[p.lot]
  const z=(p.z-site.z)*site.facing
  if(p.shape==='ball')return 'Wrecking ball'
@@ -110,7 +112,7 @@ export function scanner(scene,houses){
    if(target.hidden!==!focus)target.hidden=!focus
    if(!focus)return
    const name=memberName(focus.p)
-   const status=hit.loose?'Detached':hit.strain?'Overloaded':hit.health+'% intact'
+   const status=hit.pinned?'Pivoting on rear beam':hit.loose?'Detached':hit.strain?'Overloaded':hit.health+'% intact'
    const label=name+' · '+hit.range.toFixed(1)+' m'
    const detail=status+(hit.loose?'':'  /  '+hit.links+' joint'+(hit.links===1?'':'s'))
    if(target.firstChild.textContent!==label)target.firstChild.textContent=label

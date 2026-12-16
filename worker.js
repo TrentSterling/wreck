@@ -1,7 +1,7 @@
-import {Features} from './features.js?v=55'
-import {Simulation,init} from './simulation.js?v=55'
+import {Features} from './features.js?v=56'
+import {Simulation,init} from './simulation.js?v=56'
 import {Vector3} from './three.core.js'
-import {cityPlan} from './city.js?v=54'
+import {cityPlan} from './city.js?v=56'
 import {packFaces,transfers} from './transfer.js?v=55'
 // Let the WASM compiler get started while the JS thread lays out the city.
 const ready=init()

@@ -1,7 +1,7 @@
 // North Quay ferry hall. Local +Z faces the sea. The gallery, wood baffles,
 // glass lantern and platform roof have separate seats so a bay can fold
 // without taking a neighboring bay's columns or the entire facade with it.
-export function pier(add,link){
+export function pier(add,link,overhang=()=>{}){
  const cream=0xe7ddcb,red=0x8b2637,tile=0x146869,ink=0x15313b,rail=0xb66e37,
        stone=0xbcb5a8,gold=0xffb233,light=0xfffddd,glass=0x88b0b9,oak=0xaf6740
  const tie=(a,b)=>{link(a,b);return a}
@@ -75,6 +75,7 @@ export function pier(add,link){
    curtain(post[j][side===-1?0:4],side*6.6,z,d-.55,j+2,true)
   }
  }
+ const gallery=[]
  // The two central rear slabs rest on a single tiled pier at the gallery
  // edge. This is a real cantilever released by the same fasteners as the city.
  for(let j=0;j<2;j++)for(let i=0;i<4;i++){
@@ -82,10 +83,11 @@ export function pier(add,link){
   const rear=!j&&i>0&&i<3
   const support=rear?post[1][2]:beam[1][i]
   const slab=pour(support,x,3.956,z,w-.009,.242,d-.009,stone,'floor')
+  gallery.push(slab)
   if(!rear)tie(slab,beam[j*2][i])
   if(rear){
-   const foot=pour(slab,x,5.065,z,.46,1.96,.46,tile)
-   pour(foot,x,6.172,z,w-.02,.24,d-.035,cream,'roof')
+   const foot=pour(slab,x,5.559,-4.95,.46,2.956,.46,tile)
+   pour(foot,x,7.165,z,w-.02,.248,d-.035,stone,'roof')
    steel(slab,x,4.169,-1.44,w-.01,.166,.083)
    const top=steel(null,x,5.081,-1.44,w-.01,.066,.076,rail)
    for(let k=-1;k<=1;k++){
@@ -104,6 +106,7 @@ export function pier(add,link){
  // Glazed boarding canopy. End bays are open on the sides, allowing a
  // player to walk underneath or land on its thin glass courses in flight.
  for(let i=0;i<4;i++){
+  if(i===1||i===2)continue
   const w=X[i+1]-X[i],x=X[i]+w/2,b=beam[2][i]
   const frame=steel(b,x,3.904,6.217,w-.012,.127,.127,ink,'roof')
   for(let k=0;k<3;k++){
@@ -113,6 +116,53 @@ export function pier(add,link){
   }
   steel(frame,x,3.958,6.301,w-.03,.041,.032,gold)
  }
+ // A pair of independent spans reach from the quay to the gallery,
+ // then from the gallery to the upper terrace. The projecting nose is
+ // sacrificial. Side glazing and trim cannot prop up either overhang.
+ const apron=pour(null,0,.059,8.16,6.95,.118,4.24,stone,'foundation')
+ const seats=[]
+ for(const side of [-1,1]){
+  const x=side*3.21
+  const pier=pour(gallery[side<0?5:6],x,5.38,-.89,.406,2.594,.406,tile)
+  seats.push(pier)
+  const wall=pour(gallery[side<0?5:6],side*3.38,5.49,1.13,.165,2.812,3.402,0xe3d6bc,'skin')
+  steel(wall,side*3.38,6.944,1.13,.208,.087,3.42)
+  for(let k=0;k<3;k++){
+   const base=gallery[side<0?4:7],z=.84+k
+   const railPost=steel(base,side*5.98,4.64,z,.084,1.123,.09)
+   put(railPost,side*5.98,4.644,z-.491,.04,.89,.878,'glass',glass,'glass')
+   steel(railPost,side*5.98,5.234,z-.488,.107,.058,.996,rail)
+  }
+ }
+ const lintel=tie(pour(seats[0],0,6.856,-.89,6.84,.36,.45),seats[1])
+ // Reinforced landing over the gallery balustrade.
+ pour(lintel,0,7.165,-1.047,6.75,.248,.56,stone,'roof')
+ function span(level,near,far,top,width,seat,supports,postZ,baseY){
+  const mid=(near+far)/2,length=far-near,thick=.246
+  const posts=supports.map((base,i)=>{
+   const x=(i?1:-1)*(width/2+.38),h=top-thick-baseY-.01
+   const p=pour(base,x,baseY+h/2,postZ,.506,h,.506,tile)
+   steel(p,x*.89,top-thick-.066,postZ,1.056,.118,.555,ink)
+   steel(p,x,baseY+.072,postZ,.544,.14,.544,ink)
+   steel(p,x,baseY+.231,postZ,.525,.063,.525,gold)
+   return p
+  })
+  const slab=pour(seat,0,top-thick/2,mid,width,thick,length,stone,'roof')
+  for(const p of posts)tie(slab,p)
+  const nose=pour(slab,0,top-.12,far+.081,width-.01,.238,.154,cream,'trim')
+  steel(nose,0,top-.156,far+.169,width-.018,.067,.019,gold)
+  for(const side of [-1,1]){
+   const x=side*(width/2-.154)
+   steel(slab,x,top-.314,mid,.112,.125,length-.89,ink)
+   steel(slab,x,top+.009,mid,.09,.015,length-.06,gold)
+   put(slab,side*.92,top-.271,mid,.093,.042,length-.92,'paint',light)
+  }
+  overhang(slab,seat,posts,nose,level,level===2?seats:[])
+ }
+ span(1,4.344,10.81,4.077,3.64,beam[2][1],[apron,apron],9.81,.122)
+ span(2,-.635,3.69,7.289,3.59,lintel,[gallery[5],gallery[6]],3.38,4.08)
+ // Threshold between the pivot and the gallery. It goes with the front lintel.
+ pour(beam[2][1],0,3.956,4.139,5,.242,.378,stone,'floor')
  // Slatted benches planted to either side of the ticket hall.
  for(const s of [-1,1])for(const z of [.52,-3.57]){
   const x=s*5.071
