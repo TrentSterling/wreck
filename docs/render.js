@@ -1,11 +1,11 @@
 import {splitPane} from './pane.js?v=60'
-import {damageView} from './scars.js?v=60'
+import {damageView} from './scars.js?v=61'
 import {brickRenderer} from './brick-view.js?v=55'
 import {brickRain} from './brick-rain.js?v=55'
 import {courses} from './courses.js'
 import {Tape} from './tape.js?v=55'
 import * as T from './three.module.js'
-import {shardRenderer} from './shard-render.js?v=60'
+import {shardRenderer} from './shard-render.js?v=61'
 import {materialSteps} from './materials.js?v=60'
 import {isPlankFloor,boardCount} from './fracture.js?v=60'
 const V=(...v)=>new T.Vector3(...v), M=()=>new T.Matrix4(), Q=()=>new T.Quaternion()
@@ -728,7 +728,9 @@ function* build(scene,plan){
   const group=new T.Group()
   group.name='Damage program cache';group.visible=false
   scars.warm(group);shards.warm(group);bricks.warm(group)
+  group.traverse(o=>{o.frustumCulled=false})
   scene.add(group)
+  return group
  }
  return {warm,reset,accept,draw,tape,get pendingDents(){return dents.size},get pendingChips(){return pending.size},pickBrick:rain.pick,byId,pins,sockets,batches,structure,loss,get visible(){return xray?structure.count:visible},get drifting(){return pieces.length+rain.count},get settled(){return settled.length},get visualBricks(){return rain.count},
   setX(x){

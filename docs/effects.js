@@ -1,4 +1,4 @@
-import {impactSound} from './impact-sound.js?v=60'
+import {bakeImpacts,impactSound} from './impact-sound.js?v=61'
 import * as T from './three.module.js';
 
 // Visual randomness must not consume any part of the simulation's replay stream.
@@ -1047,5 +1047,5 @@ export function makeFX(scene,camera) {
     else wind.set(0,0,0)
     audio.ambient(data,dt)
   }
-  return {unlock:audio.unlock,mute:audio.mute,fire:audio.fire,update,reset,fray,gibs,hit,blast,impact,trail,creak,rumble,whoosh,shock,ambient};
+  return {bake:yieldFrame=>bakeImpacts(camera,stream(451911),yieldFrame),unlock:audio.unlock,mute:audio.mute,fire:audio.fire,update,reset,fray,gibs,hit,blast,impact,trail,creak,rumble,whoosh,shock,ambient};
 }

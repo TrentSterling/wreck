@@ -2,7 +2,7 @@
 // changes when a fragment moves. Glass gets its own reflective, blended pass.
 import * as T from './three.module.js'
 import {scarFaces,roughFaces} from './scar-pieces.js?v=60'
-import {fragment,damage,response} from './scars.js?v=60'
+import {fragment,damage,response} from './scars.js?v=61'
 import {floorShader,remainingFinish,finishUniforms,glazing} from './materials.js?v=60'
 import {stoneFinish} from './stone-skin.js?v=60'
 import {isPlankFloor,boardCount} from './fracture.js?v=60'
@@ -348,7 +348,12 @@ export function shardRenderer(scene,mats){
   }
  }
  function warm(group){
-  for(const kind of [0,1,4])page(group,mats,tiles,kind===1,3,kind===4)
+  for(const kind of [0,1,4]){
+   const batch=page(group,mats,tiles,kind===1,3,kind===4)
+   batch.mesh.visible=true
+   batch.mesh.geometry.setDrawRange(0,3)
+   if(batch.scars)batch.scars.needsUpdate=true
+  }
  }
  return {add,set,flush,reset,setX,warm}
 }

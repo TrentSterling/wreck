@@ -231,6 +231,11 @@ export function damageView(scene,mats){
  function warm(group){
   for(const mat of ['concrete','metal','plaster','paint','wood','siding','roof']){
    if(!mats[mat])continue
+   if(mat==='concrete'){
+    const m=surface({mat,core:true,x:0,y:0,z:0,w:.51,h:3.7,d:.51,color:0x146869},[[0,0,.255,2,.35,1]],mats)
+    m.castShadow=m.receiveShadow=true
+    group.add(m)
+   }
    group.add(surface({mat,x:0,y:0,z:0,w:.22,h:.22,d:.08,color:0xffffff},[[0,0,.04,2,.3,.6]],mats))
   }
  }

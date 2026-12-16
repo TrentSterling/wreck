@@ -48,6 +48,7 @@ export class Simulation{
   // spread often requests the same cells hundreds of times per step.
   this.neighborhoods=new Map()
   this.masonry=new Masonry(this)
+  this.mobileCuts=new Set()
   this.openings=new Map()
   this.rims=new Map();this.fractures=0;this.cutVolume=0;this.cutError=0;this.rejectedCuts=0;this.frayCount=0;this.shardBudget=0
   this.colliders=[];this.byHandle=new Map();this.owners=[];this.bodies=new Map()
@@ -123,13 +124,13 @@ export class Simulation{
   if(g)at.sub(g.center)
   // Keep the visible rim of a walking surface within a few cm of its
   // contact shape, including after it separates into a mobile compound.
-  const deck=g&&p.core&&(p.role==='floor'||p.role==='roof')&&Math.min(w,d)>.52
+  const deck=g&&(p.deckRoot!=null||p.core&&(p.role==='floor'||p.role==='roof')&&Math.min(w,d)>.52)
   if(deck)g.deck=true
   const scale=p.clay?.485:deck?.497:g ? (p.faces?.365:.455) : .497
   let hull=null
   if(!g&&this.damage.surfaces.has(id))hull=this.damage.collider(id)
-  if(p.hull&&(!g||(!small&&g.ids.length===1))){
-   const factor=deck?.994:g?.956:.998
+  if(p.hull&&(!g||p.deckRoot!=null||(!small&&g.ids.length===1))){
+   const factor=p.deckRoot!=null?.9999:deck?.994:g?.956:.998
    const corners=new Float32Array(p.hull.length)
    for(let k=0;k<corners.length;k++)corners[k]=p.hull[k]*factor
    hull=R.ColliderDesc.convexHull(corners)
@@ -139,7 +140,7 @@ export class Simulation{
   // A cheap proxy must not change the mass of the material it represents.
   if(g&&p.faces&&!p.clay)desc.setMass(Math.max(.018,(p.materialVolume??volumeOf(p))*(p.mat==='concrete'?850:p.mat==='wood'?340:180)))
   // Tiny chips collide with the world and larger chunks, never with one another or the player.
-  desc.setCollisionGroups(p.clay?0x0004fffd:!g?0x0001ffff:small?0x00080001:(!p.core&&g.ids.length===1&&w*h*d<.16)?0x0004fffd:0x0004ffff)
+  desc.setCollisionGroups(p.clay?0x0004fffd:!g?0x0001ffff:p.deckRoot!=null?0x0004ffff:small?0x00080001:(!p.core&&g.ids.length===1&&w*h*d<.16)?0x0004fffd:0x0004ffff)
   if(g&&p.clay)desc.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(640)
   if(g&&!p.clay&&!small&&(!p.faces||p.volume>.04)&&(g.ids.length>1||p.core||w*h*d>.06))desc.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(760)
   const c=this.world.createCollider(desc,g?.rb)
@@ -251,6 +252,7 @@ export class Simulation{
  }
  wake(g){g.frozen=false;g.rb.setBodyType(R.RigidBodyType.Dynamic,true);g.born=this.tick;g.rb.wakeUp()}
  release(g){
+  this.mobileCuts.delete(g)
   if(g.clay)this.masonry.active.delete(g)
   let state={center:g.center,pos:pos(g.rb.translation()),q:q0().copy(g.rb.rotation()),v:pos(g.rb.linvel()),spin:pos(g.rb.angvel())}
   for(let i of g.ids){this.byHandle.delete(this.colliders[i].handle);this.colliders[i]=null;this.owners[i]=null}
@@ -269,6 +271,16 @@ export class Simulation{
  }
  split(g,id,kick,shatter=false){
   if(!this.bodies.has(g.id))return
+  if(g.cuts){
+   // Retain the body's pose, hinge and individual contacts when trim separates.
+   const p=this.n[id],state=this.pose(g)
+   this.removeStatic(id);this.owners[id]=null;g.ids=g.ids.filter(i=>i!==id)
+   if(id<this.base)this.graph.isolate(id)
+   this.syncDeck(g)
+   if(shatter)this.hide(id)
+   else return this.create([id],kick,state)
+   return
+  }
   const old=this.release(g)
   if(id<this.base)this.graph.isolate(id)
   if(shatter)this.hide(id)
@@ -336,7 +348,7 @@ export class Simulation{
  }
  // The source solids never change coordinate system. Child cuts operate on
  // the actual remaining convex cells, never on a new copy of the parent box.
- commitCut(p,parts,point,kick,mode,root,inherit=null,fold=null,lip=null){
+ commitCut(p,parts,point,kick,mode,root,inherit=null,fold=null,lip=null,mobile=null){
   const prior=p.scars||this.damage.hits.get(p.id)
   const scars=fold&&(prior?.length||0)<6?[...(prior||[]),fold]:prior
   const before=volumeOf(p)
@@ -364,11 +376,14 @@ export class Simulation{
   let delivered=0
   for(const part of parts){
    const {offset,w,h,d,faces,hull,volume,zone}=part
-   const stable=!!root&&zone!==0&&zone!==freeEnd&&volume>.000008
+   const stable=!!(mobile||root)&&zone!==0&&zone!==freeEnd&&volume>.000008
    const c=offset.clone().applyQuaternion(p.r).add(p)
    const piece={id:this.n.length,role:p.role,core:p.core,lot:p.lot,mat:p.mat,color:p.color,r:p.r,
      x:c.x,y:c.y,z:c.z,w,h,d,faces,hull,volume,generation:root?1:(p.generation||0)+1,parent:root?.id??p.id,anchored:stable,
      originalSize:p.originalSize||[p.w,p.h,p.d],uvOffset:offset.toArray().map((v,i)=>v+(p.uvOffset?.[i]||0))}
+   if(mobile&&stable){
+    piece.anchored=false;piece.deckRoot=mobile.id;piece.parent=mobile.id
+   }
    piece.materialVolume=volume*solid/before
    if(scars?.length)piece.scars=scars
    // A fractured edge sheds its coating beyond the actual cut. Keep the
@@ -383,6 +398,11 @@ export class Simulation{
    this.n.push(piece)
    const {hull:omitted,...visual}=piece
    this.changes.push(['extra',{...visual,r:{x:p.r.x,y:p.r.y,z:p.r.z,w:p.r.w}}])
+   if(mobile&&stable){
+    const g=mobile.g
+    g.ids.push(piece.id);this.owners[piece.id]=g;this.collider(piece,g)
+    continue
+   }
    if(stable){rim.add(piece.id);this.collider(piece);continue}
    if(volume<.00008||root&&p.mat==='concrete'&&volume<.004&&mode!=='blast'){
     this.create([piece.id],{...kick,p:point,force:1.8,cosmetic:true},inherit)
@@ -506,9 +526,78 @@ export class Simulation{
   this.settle(root.lot,kick)
   return true
  }
+ pose(g){
+  return {center:g.center,pos:pos(g.rb.translation()),q:q0().copy(g.rb.rotation()),v:pos(g.rb.linvel()),spin:pos(g.rb.angvel())}
+ }
+ syncDeck(g){
+  const count=g.rb.numColliders()
+  this.movingShapes+=count-g.shapeCount;g.shapeCount=count
+  if(!count){this.release(g);return}
+  g.rb.wakeUp();g.sleep=false
+  this.changes.push(['body',g.id,g.ids.slice(),g.center.toArray()])
+ }
+ // Keep the existing body and hinge. Only the removed plug inherits a new
+ // trajectory. Each surviving convex cell gets its own real contact shape.
+ cutDeck(g,id,point,opening=null,blast=false){
+  const root=this.n[id],state=this.pose(g)
+  const local=point.clone().sub(state.pos).applyQuaternion(state.q.clone().invert()).add(state.center)
+  const inv=root.r.clone().invert(),center=local.clone().sub(root).applyQuaternion(inv)
+  const seed=opening?.seed??Math.imul(id+this.fractures+11,393241)
+  const extent=Math.min(.73,Math.min(root.w,root.d)*.43)
+  const radius=blast?extent:Math.min(extent,(opening?.radius||.08)+.22)
+  const lip=[center.x,Math.sign(center.y||1)*root.h*.5,center.z,1,radius*1.92,1,seed]
+  const cuts=new Map()
+  let count=g.ids.length
+  for(const i of g.ids){
+   const p=this.n[i]
+   if(i!==id&&p.deckRoot!==id)continue
+   const parts=perforate(p,local.clone().sub(p).applyQuaternion(inv),blast?'blast':'hammer',seed,radius,extent)
+   if(!parts.length)continue
+   if(!validCut(p,parts)){this.rejectedCuts++;return false}
+   cuts.set(i,parts);count+=parts.filter(c=>c.zone).length-1
+  }
+  if(!cuts.size||count>140)return false
+  g.cuts??=[];this.mobileCuts.add(g)
+  g.ids=g.ids.filter(i=>!cuts.has(i))
+  const kick={p:point,force:blast?7:2.7,cosmetic:true}
+  for(const [i,parts] of cuts){
+   this.owners[i]=null
+   this.commitCut(this.n[i],parts,point,kick,blast?'blast':'hammer',null,state,null,lip,{g,id})
+  }
+  if(opening)opening.radius=radius
+  else g.cuts.push({id,local,seed,radius,extent})
+  this.syncDeck(g)
+  const f=this.collapse?.spans.get(id)
+  if(f){
+   f.cell=g.ids.find(i=>this.n[i].deckRoot===id)
+   f.hit=true
+   this.collapse.bindSpans()
+  }
+  return true
+ }
+ widenDeck(eye,dir,depth){
+  let best
+  for(const g of this.mobileCuts){
+   const {q,pos}=this.pose(g)
+   for(const o of g.cuts){
+    if(o.radius>=o.extent)continue
+    const point=o.local.clone().sub(g.center).applyQuaternion(q).add(pos)
+    const delta=point.clone().sub(eye),t=delta.dot(dir)
+    if(t<=0||t>depth+.015||delta.lengthSq()-t*t>Math.min(.34,o.radius*.83)**2)continue
+    best={g,o,point};depth=t
+   }
+  }
+  if(!best)return false
+  const {g,o,point}=best
+  this.frayCount=0
+  if(!this.cutDeck(g,o.id,point,o))return false
+  this.emit('hit',point,this.n[o.id],1)
+  return true
+ }
  breakMoving(g,id,kick,mode){
   const p=this.n[id]
   if(!g||!this.bodies.has(g.id)||!p||p.generation>=3||Math.max(p.w,p.h,p.d)<.36)return false
+  if(p.deckRoot!=null)return mode==='blast'&&this.cutDeck(g,p.deckRoot,kick.p,null,true)
   if(g.ids.length>1)g=this.split(g,id,undefined)
   const old=this.release(g)
   if(!this.chop(p,kick.p,kick,mode,false,old))this.create([id],kick,old)
@@ -679,6 +768,7 @@ export class Simulation{
   const hit=this.cast(eye,dir,tool===0?3.35:22,xray,tool===0)
   // Only promote visible rubble when there is no nearer physics surface.
   if(tool===2&&!xray&&loose&&loose.distance<(hit?.distance??22)&&this.masonry.grabLoose(loose))return
+  if(tool===0&&!xray&&this.mobileCuts.size&&this.widenDeck(eye,dir,hit?.distance??3.35))return
   if(tool===0&&!xray&&this.rims.size){
    // A broad swing catches a broken lip when the center ray passes through.
    let closest=null,depth=hit?.distance??3.35
@@ -759,6 +849,10 @@ export class Simulation{
    this.holdDist=clamp(hit.distance,2.4,4.5);return
   }
   this.emit('hit',point,p,.92);this.frayCount=0
+  if(g&&p.mat==='concrete'&&(p.deckRoot!=null||!p.faces&&p.h<=.42&&Math.min(p.w,p.d)>.8&&(p.role==='roof'||p.role==='floor'))){
+   this.cutDeck(g,p.deckRoot??id,point)
+   return
+  }
   if(!g){
    const root=p.anchored?this.n[p.parent]:p
    if(drillable(root)){

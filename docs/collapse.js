@@ -1,5 +1,5 @@
 import {Euler,Quaternion,Vector3} from './three.core.js'
-import {isPanel} from './simulation.js?v=60'
+import {isPanel} from './simulation.js?v=61'
 import R from './rapier.mjs'
 
 const point=p=>new Vector3(p.x,p.y,p.z)
@@ -221,8 +221,8 @@ export class Collapse{
  bindSpans(){
   const s=this.s
   for(const [id,f] of this.spans){
-   const g=s.owners[id]
-   if(!g||s.graph.gone[f.seat]||s.removed.has(f.seat)||s.removed.has(id)){
+   const g=s.owners[f.cell??id]
+   if(!g||s.graph.gone[f.seat]||s.removed.has(f.seat)||f.cell==null&&s.removed.has(id)){
     if(f.joint?.isValid())s.world.removeImpulseJoint(f.joint,true)
     if(f.body?.isValid())f.body.bearing=false
     this.spans.delete(id)
@@ -266,7 +266,7 @@ export class Collapse{
   const s=this.s
   this.bindSpans()
   for(const f of this.spans.values()){
-   if(f.hit)continue
+   if(f.hit||f.cell!=null)continue
    const p=s.n[f.id],g=s.owners[f.id],c=s.colliders[f.id]
    const speed=f.sign*g.rb.angvel().x
    if((f.speed||0)>.48&&speed<f.speed*.58){

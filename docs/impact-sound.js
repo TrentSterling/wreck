@@ -10,6 +10,18 @@ const presets={
  roof:[[184,.044,.46],[317,.024,.5],[661,.018,.31],[2451,.007,.18]]
 }
 const rate=24000
+// AudioBuffer can be populated before the first user gesture. Only playback
+// and creating the live AudioContext need to wait for the Play button.
+const samples={}
+export async function bakeImpacts(camera,rand,yieldFrame){
+ if(!globalThis.AudioBuffer)return
+ const bank=impactSound({createBuffer:(numberOfChannels,length,sampleRate)=>
+  new AudioBuffer({numberOfChannels,length,sampleRate})},null,camera,rand)
+ for(const key of Object.keys(presets)){
+  for(let i=0;i<2;i++)samples[key+i]=bank(key,i)
+  await yieldFrame()
+ }
+}
 export function impactSound(ctx,destination,camera,rand){
  const cache={},deadlines={}
  const right=camera.position.clone(),offset=right.clone(),forward=right.clone()
@@ -104,18 +116,10 @@ export function impactSound(ctx,destination,camera,rand){
   for(let i=0;i<l.length;i++){l[i]*=gain;r[i]*=gain}
   return sample
  }
- // Warm up off the critical path. Each idle slice synthesizes one
- // sound and immediate use can still request it synchronously.
- const idle=globalThis.requestIdleCallback?.bind(globalThis)
- if(idle){
-  const keys=Object.keys(presets).flatMap(k=>[[k,1],[k,0]])
-  function warm(){
-   const [key,v]=keys.pop()
-   cache[key+v]??=render(key,v)
-   if(keys.length)idle(warm)
-  }
-  idle(warm)
- }
+ if(destination===null)return render
+ Object.assign(cache,samples)
+ // Compatibility path for contexts lacking the standalone constructor.
+ for(const key of Object.keys(presets))for(let v=0;v<2;v++)cache[key+v]??=render(key,v)
  let next=0,nextFront=0,voices=0,serial=0
  function strike(pos,mat,power,front=false){
   const key=mat==='paint'||mat==='siding'?'wood':mat==='plaster'?'concrete':mat
@@ -129,7 +133,7 @@ export function impactSound(ctx,destination,camera,rand){
   if(front)nextFront=now+.042
   deadlines[key]=now+.093;next=now+.041
   const variant=serial++%2,id=key+variant
-  const sample=cache[id]??=render(key,variant)
+  const sample=cache[id]
   const source=ctx.createBufferSource(),gain=ctx.createGain(),pan=ctx.createStereoPanner?.()
   source.buffer=sample;source.playbackRate.value=rand(.9,1.14)*(front?1:1.06-.16*power)
   gain.gain.value=(front?.9:.46)*Math.min(1.1,.21+power*.79)/(1+range*.057)

@@ -6,6 +6,9 @@ A desktop browser demolition sandbox. Pry a single brick out of a wall, tear ope
 
 ## [Faultline · 6.0 playtest](https://tront.xyz/wreck/faultline/)
 
+**6.0.1** fixes [North Quay after the roof drops](tests/fallen-deck.jpg). Hammer the inclined concrete and hit the opening again to widen it. The deck keeps its joint and carries the perimeter as a compound with individual collision hulls. A cut exceeding 140 colliders on the body is declined. Press **P** to see the latest hammer time in the physics worker.
+
+
 Use **Materials lab** on the title screen or **G → Concrete**. Test repeated blows on the left panel and look through the opening. Compare the layered plaster on the right. In the collapse bay, inspect a concrete post after four hammer strikes. Enlarge the opening until the remaining cross-section fails. **R** rebuilds the lab when you are there. The two North Quay tutorial stages keep their four-hit release.
 
 The [Rust kernel](kernel/README.md) generates irregular cut contours in the simulation worker with SIMD and a matching JavaScript fallback. **P** shows which backend is active and the hit/cache counts. JavaScript clips the convex cells, measures bearing area, tracks cut volume and updates connectivity. Rapier handles bodies and contacts. Three.js draws the persistent material surfaces, cut interiors and smaller effects. Flying dust and decorative splinters are visual effects. The cross-section calculation is a gameplay approximation for upright posts.
