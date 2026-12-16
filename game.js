@@ -6,18 +6,27 @@ import {RigView} from './rig-view.js'
 import {playback} from './playback.js'
 import {palette,tools,names,hints,glyph} from './sandbox.js'
 import {unpackFaces} from './transfer.js'
-import {scanner} from './scan.js'
+import {scanner} from './scan.js?v=54'
 import * as T from './three.module.js'
-import {cityPlan} from './city.js'
+import {breathe,drain,meter} from './performance.js?v=54'
+import {citySteps} from './city.js?v=54'
 import {districts,kindNames} from './layout.js'
 import {cityMap} from './map.js'
-import {buildStreet} from './street.js'
-import {buildRenderer} from './render.js'
-import {makeFinish,adaptiveQuality} from './finish.js'
+import {buildStreetSteps} from './street.js?v=54'
+import {buildRendererAsync} from './render.js?v=54'
+import {makeFinish,adaptiveQuality} from './finish.js?v=54'
 import {makeHands,HAMMER_CYCLE,HAMMER_CONTACT} from './hands.js'
 import {makeFX} from './effects.js'
 const $=id=>document.getElementById(id),V=(...a)=>new T.Vector3(...a),clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
-const canvas=$('view'),worker=new Worker(new URL('./worker.js',import.meta.url),{type:'module'})
+const canvas=$('view'),worker=new Worker(new URL('./worker.js?v=54',import.meta.url),{type:'module'})
+let initial,workerStats=[],startupMs=0
+worker.onmessage=({data})=>{if(data.error)fail(data.error);else initial=data}
+worker.onerror=e=>fail(e.message||'Simulation failed to load')
+async function phase(label){
+ $('launch').firstElementChild.textContent=label+'…'
+ await breathe(true)
+}
+await phase('Planning city')
 const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
 renderer.autoClear=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true
 renderer.info.autoReset=false
@@ -30,13 +39,16 @@ sun.position.set(-17,33,-51);sun.castShadow=true;scene.add(sun.target)
 Object.assign(sun.shadow.camera,{left:-29,right:29,bottom:-25,top:28,near:.5,far:126})
 sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.00022;sun.shadow.normalBias=.028;sun.shadow.radius=1.35
 scene.add(new T.HemisphereLight(0xc0d6ff,0xdeb79a,.94),sun)
-const boxes=[],plan=cityPlan(),spawn=[-58.88,1.01,-132.04],eye=V(),target=V(),dir=V()
+const boxes=[],plan=await drain(citySteps()),spawn=[-58.88,1.01,-132.04],eye=V(),target=V(),dir=V()
 let epoch=0,ready=false,playing=false,tool=0,xray=false,slow=false,muted=false,held=null,stats=[],zoom=1,dirty=true
 let hudTimer,contactDue=0,impactAge=1,impactWeight=0
 let yaw=0,pitch=0,fireTime=-1000,recoil=0,bump=0,keys={},heldClick=false,drag=null,pad=[0,0],jump=false,previousInput='',toastId
 const coarse=matchMedia('(pointer:coarse)').matches
-const adaptive=adaptiveQuality(coarse),graphics=$('quality')
-const quality=()=>graphics.value==='auto'?adaptive.mode:graphics.value
+const limited=(navigator.deviceMemory||16)<=4||(navigator.hardwareConcurrency||8)<=4
+const adaptive=adaptiveQuality(coarse||limited),graphics=$('quality')
+try{const saved=localStorage.getItem('wreck.graphics');if([...graphics.options].some(o=>o.value===saved))graphics.value=saved}catch{}
+const timing=meter(renderer.getContext())
+const quality=()=>graphics.value==='auto'?adaptive.mode:graphics.value==='economy'?'lite':graphics.value
 let pendingScale=false
 function applyScale(){
  const ratio=adaptive.ratio(graphics.value,innerWidth*innerHeight,devicePixelRatio)
@@ -54,10 +66,15 @@ function send(o){worker.postMessage({...o,epoch})}
 function info(t){$('toast').textContent=t;$('toast').style.opacity=1;clearTimeout(toastId);toastId=setTimeout(()=>$('toast').style.opacity=0,1300)}
 function fail(t){$('boot').style.display='flex';$('boot').style.fontSize='24px';$('boot').textContent=t}
 worker.onerror=e=>fail('Simulation failed to load. '+(e.message||'Reload the game.'))
-const scenery=buildStreet(scene,(...args)=>boxes.push(args))
+await phase('Laying streets')
+const scenery=await drain(buildStreetSteps(scene,(...args)=>boxes.push(args)))
 function initWorker(){epoch++;ready=false;send({init:true,spawn,boxes,scenery});previousInput='';held=null;stats=[]}
 initWorker()
-const houses=buildRenderer(scene,plan),hands=makeHands(),fx=makeFX(scene,camera)
+await phase('Building blocks')
+const houses=await buildRendererAsync(scene,plan,breathe)
+await phase('Preparing tools')
+const hands=makeHands(),fx=makeFX(scene,camera)
+await breathe()
 // One shared local fill for the nearest station. The lit ceiling bank follows
 // live fixtures, outages and replay without allocating per-lamp lights.
 const stations=districts.filter(s=>s.kind==='pier'||s.kind==='foundry').map(s=>{
@@ -243,11 +260,13 @@ function position(){
  target.set(spawn[0],spawn[1]+.795,spawn[2]);eye.copy(target)
 }
 position();locate();select(0)
-worker.onmessage=({data:d})=>tape.active?replayQueue.push(d):receive(d)
+
 function receive(d){
  if(d.error){fail(d.error);return}
  if(d.epoch!==epoch)return
+ workerStats=d.workerStats||[]
  if(!ready){
+  if(!startupMs)startupMs=Math.round(performance.now())
   ready=true;$('start').disabled=false;$('cta').textContent=coarse?'Tap to play':'Click to play'
   $('boot').style.display='none'
   $('launch').disabled=false
@@ -326,9 +345,11 @@ function fire(){
   loose:tool===2&&!held&&!xray?houses.pickBrick(eye,dir,22):null})
  fx.fire(tool);recoil=1
 }
+let scanStart=null,scanLatency=0
 function toggleX(){
+ scanStart=performance.now()
  xray=!xray;scan.toggle(xray);aim();send({scan:xray,look:dir.toArray()})
- $('xray').classList.toggle('on',xray);dirty=true;renderer.shadowMap.needsUpdate=true
+ $('xray').classList.toggle('on',xray);dirty=true;renderer.shadowMap.needsUpdate=!xray
 }
 function toggleSlow(){slow=!slow;send({slow});$('slow').classList.toggle('on',slow);info(slow?'Slow motion  ×0.25':'Normal speed')}
 function toggleAudio(){muted=!muted;fx.mute(muted);$('audio').classList.toggle('muted',muted)}
@@ -366,7 +387,7 @@ function help(){
 }
 $('start').onclick=start;$('help').onclick=help;$('close').onclick=help;$('reset').onclick=reset
 $('audio').onclick=toggleAudio;$('full').onclick=full;$('xray').onclick=toggleX;$('slow').onclick=toggleSlow
-$('prof').onclick=debug;$('quality').onchange=resize
+$('prof').onclick=debug;$('quality').onchange=()=>{try{localStorage.setItem('wreck.graphics',graphics.value)}catch{}resize()}
 document.querySelectorAll('[data-tool]').forEach((b,i)=>b.onclick=()=>select(i))
 document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&playing)pause()})
 window.addEventListener('blur',()=>{if(playing)pause()})
@@ -467,6 +488,8 @@ function loop(t){
  }
  projectiles.visible=true
  if(!playing&&!dirty)return
+ const profile=!$('debug').hidden
+ if(profile)timing.begin()
  frame++;dirty=false
  // Keep short-lived debris on elapsed time even when presentation stalls.
  const delta=clamp(raw*.001,0,1)*(slow?.25:1)
@@ -515,15 +538,45 @@ function loop(t){
  if(tool<=3&&!driving)hands.update(tool,playing?dt:1,walking,recoil,!!held,camera.aspect,t*.001,camera.quaternion)
  if(!xray&&(stats[3]||driving||extras?.scenery.poses.length||extras?.twister)&&frame%4===0)renderer.shadowMap.needsUpdate=true
  renderer.info.reset();finish.render(scene,camera,quality(),xray);renderer.clearDepth();if(!xray&&!driving&&tool<=3)renderer.render(hands.scene,hands.camera)
+ if(profile)timing.end()
+ if(scanStart!=null){
+  const started=scanStart;scanStart=null
+  requestAnimationFrame(()=>{scanLatency=Math.round(performance.now()-started)})
+ }
  if(playing)frames.push(raw)
  if(t-lastStat>550||!playing){
   locate()
   const [lost,broken,bodies,active,physics,hz,mode]=stats
   if(frames.length)frameRate=Math.round(frames.length*1000/frames.reduce((a,b)=>a+b,0))
   const p95=frames.sort((a,b)=>a-b)[Math.floor(.95*frames.length)]||0
-  $('debug').textContent=[playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
+  if(profile)$('debug').textContent=[timing.line,'X swap RAF  '+scanLatency+' ms','Worker step '+(workerStats[2]||0).toFixed(1)+' ms/batch','Snapshot    '+(workerStats[3]||0).toFixed(1)+' ms','Startup     '+startupMs+' ms',playing?frameRate+' FPS    '+p95.toFixed(1)+' ms P95':'PAUSED','Physics     '+(physics||0).toFixed(2)+' ms','Sim rate    '+Math.round(hz||0)+' Hz','Active      '+(active||0)+' / '+(bodies||0),'Detached    '+(lost||0)+' / '+plan.nodes.length,'Bonds lost  '+(broken||0)+' / '+plan.edges.length/2,'Fractures   '+(stats[7]||0),'Surface hits '+(stats[14]||0),'Body splits '+(stats[15]||0),'Shards made '+(stats[8]||0),'Free chunks '+houses.drifting+' / '+houses.settled+' settled','Cut error   '+((stats[17]||0)*1e6).toFixed(3)+' cm³','Cuts held   '+(stats[18]||0),'Bonded clay '+(stats[19]||0)+' / '+(stats[20]||0)+' culled','Bricks      '+(stats[12]||0)+' sim / '+houses.visualBricks+' FX','Dislodged   '+(stats[13]||0)+' bricks','Lots awake  '+(stats[10]||0)+' / '+districts.length,'Visible     '+houses.visible,'Graphics    '+quality(),'Draw calls  '+renderer.info.render.calls,'Damage      '+(mode||'…'),'Sagging     '+(extras?.collapse.straining||0),'Failures    '+(extras?.collapse.failures||0),'Burning     '+(extras?.hazards.fires.length||0),'Vehicles    '+(extras?.fleet.vehicles.length||0),'Replay      '+(tape.end-tape.start).toFixed(1)+' s'].join('\n')
   if(playing&&graphics.value==='auto'&&adaptive.observe(frames))pendingScale=true
   frames=[];lastStat=t
  }
 }
+// A worker can finish before the last loading slice. Hold its initial
+// snapshot until camera, scene and UI are safe to access.
+await phase('Warming shaders')
+camera.position.copy(eye);aim()
+houses.draw(1,camera,quality(),0)
+hands.update(0,1,0,0,false,camera.aspect,0,camera.quaternion)
+if(renderer.extensions.has('KHR_parallel_shader_compile')){
+ await renderer.compileAsync(scene,camera)
+ await breathe(true)
+ await renderer.compileAsync(hands.scene,hands.camera)
+}
+// Exercise a real first scan behind the loading screen, including pins,
+ // the grid and the final copy pass, even on drivers without parallel compile.
+await phase('Preparing X-ray')
+scan.toggle(true)
+houses.draw(1,camera,quality(),0)
+renderer.shadowMap.needsUpdate=false
+finish.render(scene,camera,quality(),true)
+await breathe(true)
+scan.toggle(false)
+renderer.shadowMap.needsUpdate=true
+houses.draw(1,camera,quality(),0)
+await phase('Opening city')
+worker.onmessage=({data:d})=>tape.active?replayQueue.push(d):receive(d)
+if(initial){receive(initial);initial=null}
 requestAnimationFrame(loop)

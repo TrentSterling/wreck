@@ -59,7 +59,22 @@ export function scanner(scene,houses){
  glow.visible=false;glow.frustumCulled=false;glow.matrixAutoUpdate=false;glow.renderOrder=54;scene.add(glow)
  const joints=new T.InstancedMesh(new T.OctahedronGeometry(.065),new T.MeshBasicMaterial({color:0xfffcab,transparent:true,depthWrite:false,depthTest:false}),64)
  joints.visible=false;joints.frustumCulled=false;joints.renderOrder=56;scene.add(joints)
- let on=false,focus=null
+ // One index per visible socket list. Reuse storage while sweeping the
+ // crosshair across nearby studs. Revisions also cover cuts during focus.
+ let on=false,focus=null,revision=-1,wasLoose=false
+ let nextEdge=new Int32Array(0)
+ const head=new Map()
+ function indexSockets(){
+  const sockets=houses.sockets
+  revision=sockets.revision
+  head.clear()
+  if(nextEdge.length<sockets.length*2)nextEdge=new Int32Array(sockets.length*3)
+  for(let i=sockets.length-1;i>=0;--i){
+   const {a,b}=sockets[i],k=i*2
+   nextEdge[k]=head.get(a)??-1;head.set(a,k)
+   nextEdge[k+1]=head.get(b)??-1;head.set(b,k+1)
+  }
+ }
  const target=document.getElementById('scanTarget')
  return {
   toggle(enabled){
@@ -80,17 +95,20 @@ export function scanner(scene,houses){
   update(hit){
    if(!on)return
    const next=hit?houses.byId[hit.id]:null
-   if(next!==focus){
+   const changed=next&&revision!==houses.sockets.revision
+   if(changed)indexSockets()
+   if(next!==focus||changed||wasLoose!==hit?.loose){
+    wasLoose=hit?.loose
     focus=next;joints.count=0
-    if(focus&&!hit.loose)for(const e of houses.sockets){
-     if(e.a!==hit.id&&e.b!==hit.id)continue
+    if(focus&&!hit.loose)for(let k=head.get(hit.id)??-1;k>=0&&joints.count<64;k=nextEdge[k]){
+     const e=houses.sockets[k>>1]
      const other=houses.byId[e.a===hit.id?e.b:e.a]
-     if(other.detached||other.hidden||joints.count>=64)continue
+     if(other.detached||other.hidden)continue
      joints.setMatrixAt(joints.count++,e.pose)
     }
     joints.instanceMatrix.needsUpdate=true
    }
-   target.hidden=!focus
+   if(target.hidden!==!focus)target.hidden=!focus
    if(!focus)return
    const name=memberName(focus.p)
    const status=hit.loose?'Detached':hit.strain?'Overloaded':hit.health+'% intact'

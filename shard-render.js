@@ -137,18 +137,32 @@ function page(scene,mats,tiles,glass,capacity,scarred){
  material.map=null;material.vertexColors=true
  patch(material,poses,tiles,false,glass,mats,scars)
  const mesh=new T.Mesh(geometry,material)
- mesh.frustumCulled=false;mesh.receiveShadow=true;mesh.castShadow=!glass
+ // Vertex positions live in shard-local coordinates. The CPU needs the
+ // transformed extent of each live slot for both camera and shadow culling.
+ const bounds=new T.Box3(),sphere=geometry.boundingSphere=new T.Sphere()
+ const radii=new Float32Array(slots)
+ mesh.visible=false;mesh.receiveShadow=true;mesh.castShadow=!glass
  if(!glass){
   mesh.customDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking})
   patch(mesh.customDepthMaterial,poses,tiles,true)
  }
  scene.add(mesh)
  return {
-  mesh,poses,data,oldUV,rest,scars,position,normal,uv,color,slotLayer,capacity,
+  mesh,poses,data,radii,oldUV,rest,scars,position,normal,uv,color,slotLayer,capacity,
   used:0,count:0,uploaded:0,visible:0,live:0,
   flush(){
    mesh.visible=this.visible>0
    if(!mesh.visible)return
+   bounds.makeEmpty()
+   for(let i=0;i<this.count;i++){
+    const o=16*i
+    if(!data[o+15])continue
+    const r=radii[i]
+    x.fromArray(data,o+12)
+    bounds.expandByPoint(y.copy(x).addScalar(r))
+    bounds.expandByPoint(y.copy(x).addScalar(-r))
+   }
+   bounds.getBoundingSphere(sphere)
    poses.needsUpdate=true
    if(this.used===this.uploaded)return
    for(const a of Object.values(geometry.attributes)){
@@ -166,7 +180,17 @@ export function shardRenderer(scene,mats){
  const tiles=makeArray(mats)
  // Keep fast-expiring effects out of long-lived structural batches. That
  // lets the entire effect page disappear when its last particle settles.
- const current=Array(8).fill(null)
+ const current=Array(8).fill(null),spare=[]
+ function recycle(batch){
+  if(batch.capacity>32768||spare.length>=2){batch.dispose();return}
+  scene.remove(batch.mesh);batch.mesh.visible=false
+  batch.used=batch.uploaded=batch.live=batch.count=batch.visible=0
+  batch.data.fill(0)
+  if(batch.oldUV)batch.oldUV.array.fill(0)
+  if(batch.scars)batch.scars.image.data.fill(0)
+  for(const a of Object.values(batch.mesh.geometry.attributes))a.clearUpdateRanges()
+  spare.push(batch)
+ }
  function add(p){
   const marks=p.lips?.length?[...(p.scars||[]),...p.lips].slice(-6):p.scars
   const clear=p.mat==='glass',scarred=!clear&&!!marks?.length,boards=isPlankFloor(p)?boardCount(p):0
@@ -175,7 +199,9 @@ export function shardRenderer(scene,mats){
   const key=(p.transient?2:0)+(clear?1:0)+(scarred?4:0)
   let batch=current[key]
   if(!batch||batch.count>=slots||batch.used+count>batch.capacity){
-   batch=page(scene,mats,tiles,clear,Math.max(count,clear?16384:32768),scarred)
+   const free=spare.findIndex(b=>(b.key&5)===(key&5)&&b.capacity>=count)
+   if(free<0)batch=page(scene,mats,tiles,clear,Math.max(count,clear?16384:32768),scarred)
+   else{batch=spare.splice(free,1)[0];scene.add(batch.mesh)}
    batch.key=key;current[key]=batch
    pages.add(batch)
   }
@@ -192,6 +218,7 @@ export function shardRenderer(scene,mats){
    })
    batch.scars.needsUpdate=true
   }
+  let radius2=0
   for(const {xyz,cut,steel,steelTip,rest=xyz} of faces){
    if(xyz.length<9)continue
    const mat=steel?'metal':cut&&!clear&&p.mat!=='metal'?(['wood','siding','paint'].includes(p.mat)?'wood':'concrete'):p.mat
@@ -227,6 +254,7 @@ export function shardRenderer(scene,mats){
       n.crossVectors(y.fromArray(xyz,j).sub(x),z.fromArray(xyz,j+3).sub(x)).normalize()
      }
     }
+    radius2=Math.max(radius2,xyz[src]**2+xyz[src+1]**2+xyz[src+2]**2)
     batch.position.setXYZ(dst,xyz[src],xyz[src+1],xyz[src+2])
     batch.normal.setXYZ(dst,n.x,n.y,n.z)
     const s=(rest[src+u]+off[u]+dims[u]*.5)*(floor?1:us),t=(rest[src+v]+off[v]+dims[v]*.5)*(floor?boards/dims[v]:vs)
@@ -242,6 +270,7 @@ export function shardRenderer(scene,mats){
     batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel&&!crushed?32:0))
    }
   }
+  batch.radii[slot]=Math.sqrt(radius2)+.005
   return {batch,slot,visible:false}
  }
  function set(ref,matrix,xColor,hide,retire=false){
@@ -254,7 +283,7 @@ export function shardRenderer(scene,mats){
   if(retire){
    ref.batch=null
    if(--batch.live===0){
-    dirty.delete(batch);pages.delete(batch);batch.dispose()
+    dirty.delete(batch);pages.delete(batch);recycle(batch)
     if(current[batch.key]===batch)current[batch.key]=null
     return
    }
@@ -268,6 +297,6 @@ export function shardRenderer(scene,mats){
   dirty.add(batch)
  }
  function flush(){for(const b of dirty)b.flush();dirty.clear()}
- function reset(){for(const b of pages)b.dispose();pages.clear();current.fill(null);dirty.clear()}
+ function reset(){for(const b of spare)b.dispose();spare.length=0;for(const b of pages)b.dispose();pages.clear();current.fill(null);dirty.clear()}
  return {add,set,flush,reset}
 }

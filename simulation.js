@@ -40,7 +40,10 @@ export class Simulation{
   for(let i=0;i<plan.lots.length;i++){
    const [lo,hi]=plan.lots[i];this.rest.set(this.graph.loads(i).subarray(lo,hi),lo)
   }
-  this.resident=new Map();this.trails=0;this.hot=0
+  this.resident=new Map();this.trails=0;this.hot=0;this.movingShapes=0
+  // Conservative cell candidates, kept in the original lot order. Debris
+  // spread often requests the same cells hundreds of times per step.
+  this.neighborhoods=new Map()
   this.masonry=new Masonry(this)
   this.openings=new Map()
   this.rims=new Map();this.fractures=0;this.cutVolume=0;this.cutError=0;this.rejectedCuts=0;this.frayCount=0;this.shardBudget=0
@@ -65,9 +68,20 @@ export class Simulation{
  // detailed Rapier shapes. A moving impact requests its own collision corridor.
  stream(x,z,radius){
   if(!this.plan.sites)return
-  for(const s of this.plan.sites){
+  const cx=Math.floor(x/16),cz=Math.floor(z/16),key=cx+cz*65536
+  let sites=this.plan.sites
+  if(radius<=34){
+   let cell=this.neighborhoods.get(key)
+   if(!cell){
+    const mx=cx*16+8,mz=cz*16+8
+    cell=sites.filter(s=>(s.x-mx)**2+(s.z-mz)**2<=46**2)
+    this.neighborhoods.set(key,cell)
+   }
+   sites=cell
+  }
+  for(const s of sites){
    const dx=x-s.x,dz=z-s.z
-   if(dx*dx+dz*dz>radius*radius)continue
+   if(dx*dx+dz*dz>radius*radius||this.resident.get(s.id)===this.tick)continue
    this.ensureLot(s.id)
   }
  }
@@ -107,7 +121,8 @@ export class Simulation{
   if(!g&&this.damage.surfaces.has(id))hull=this.damage.collider(id)
   if(p.hull&&(!g||(!small&&g.ids.length===1))){
    const factor=g?.956:.998
-   const corners=Float32Array.from(p.hull,v=>v*factor)
+   const corners=new Float32Array(p.hull.length)
+   for(let k=0;k<corners.length;k++)corners[k]=p.hull[k]*factor
    hull=R.ColliderDesc.convexHull(corners)
   }
   let desc=(p.shape==='ball'?R.ColliderDesc.ball(w*.5):hull||R.ColliderDesc.cuboid(w*scale,h*scale,d*scale)).setTranslation(at.x,at.y,at.z).setRotation(p.r).setFriction(.82).setRestitution(.045)
@@ -180,7 +195,12 @@ export class Simulation{
       (first.faces||ids.length===1&&!first.core)){
    let vol=0
    for(const id of ids){const p=this.n[id];vol+=p.volume||p.w*p.d*p.h}
-   const budget=this.hot>340?.18:this.hot>215?.065:first.faces&&first.mat!=='glass'?.012:.035
+   // A compound house section can cost dozens of shape pairs even
+   // though the rigid-body counter only sees one. Count active shapes
+   // as well and route new light chips to the same exact-mesh drift path.
+   const pressure=Math.max(this.hot,this.movingShapes*.76)
+   const detail=first.faces&&first.mat!=='glass'
+   const budget=pressure>340 ? .18 : pressure>215 ? .065 : !detail ? .035 : pressure>135 ? .032 : .012
    if(blast.cosmetic||vol<budget||this.hot>540&&vol<.55||first.mat==='glass'&&vol<.035){
     const boost=1/(.5+Math.sqrt(vol)*3)
     vel.addScaledVector(vec(this.random()-.5,this.random(),this.random()-.5),boost*2.4)
@@ -215,6 +235,7 @@ export class Simulation{
    const p=this.n[id];if(p.faces?p.volume>.012:p.core||p.w*p.d*p.h>.032)g.small=false;this.collider(p,g)
   }
   this.hot++
+  g.shapeCount=rb.numColliders();this.movingShapes+=g.shapeCount
   rb.setLinvel(vel.clampLength(0,21),true);rb.setAngvel(spin.clampLength(0,11),true)
   this.changes.push(['body',g.id,ids,center.toArray()])
   return g
@@ -225,7 +246,7 @@ export class Simulation{
   let state={center:g.center,pos:pos(g.rb.translation()),q:q0().copy(g.rb.rotation()),v:pos(g.rb.linvel()),spin:pos(g.rb.angvel())}
   for(let i of g.ids){this.byHandle.delete(this.colliders[i].handle);this.colliders[i]=null;this.owners[i]=null}
   if(this.held===g)this.held=null
-  if(!g.rb.isSleeping())this.hot=Math.max(0,this.hot-1)
+  if(!g.rb.isSleeping()){this.hot=Math.max(0,this.hot-1);this.movingShapes=Math.max(0,this.movingShapes-g.shapeCount)}
   this.world.removeRigidBody(g.rb);this.bodies.delete(g.id);this.changes.push(['drop',g.id])
   return state
  }
@@ -778,11 +799,11 @@ export class Simulation{
   this.physics=performance.now()-start
   let collisions=[],best=0,secondary=null
   this.queue.drainContactForceEvents(e=>{
-   const f=e.maxForceMagnitude()
-   if(f>6700)this.fleet?.contact(e.collider1(),e.collider2(),f)
-   if(f>900)this.damage.contact(e.collider1(),e.collider2(),f)
-   if(f>1500&&(this.collapse||!secondary)){
-    let a=this.byHandle.get(e.collider1()),b=this.byHandle.get(e.collider2())
+   const f=e.maxForceMagnitude(),ha=e.collider1(),hb=e.collider2()
+   if(f>6700)this.fleet?.contact(ha,hb,f)
+   if(f>900)this.damage.contact(ha,hb,f)
+   if(f>(this.collapse?3000:3500)&&(this.collapse||!secondary)){
+    let a=this.byHandle.get(ha),b=this.byHandle.get(hb)
     if(this.owners[b])[a,b]=[b,a]
     const source=this.owners[a]
     const target=b>=this.base&&this.n[b]?.anchored?this.n[b].parent:b
@@ -791,9 +812,9 @@ export class Simulation{
     }
     if(!this.collapse&&f>3500&&source&&!this.n[a].faces&&b<this.base&&!this.graph.gone[b]&&this.tick-source.born>7&&f/source.rb.mass()>195&&this.n[b].role!=='foundation')secondary=[b,f,pos(this.colliders[a].translation())]
    }
-   if(f<best)return
-   for(const handle of [e.collider1(),e.collider2()]){
-    const i=this.byHandle.get(handle),g=this.owners[i]
+   if(f<=best)return
+   for(let j=0;j<2;j++){
+    const i=this.byHandle.get(j?hb:ha),g=this.owners[i]
     if(!g||g===this.held||this.tick-g.born<14)continue
     if(f>best){best=f;collisions=[g,i]}
    }
@@ -823,7 +844,7 @@ export class Simulation{
   }
   if(this.held&&!this.held.rb.isValid())this.held=null
   if(this.tick%15===0){
-   let active=0
+   let active=0,shapes=0
    for(const g of this.bodies.values()){
     if(g===this.held||g.rb.rigged)continue
     const age=this.tick-g.born,t=g.rb.translation(),sleep=g.rb.isSleeping()
@@ -836,14 +857,14 @@ export class Simulation{
      continue
     }
     if(sleep)continue
-    active++
+    active++;shapes+=g.shapeCount
     if(this.plan.sites&&age<300&&this.tick%30===0){
      const site=this.plan.sites[this.n[g.ids[0]].lot]
      if(Math.abs(t.x-site.x)>9||Math.abs(t.z-site.z)>9)this.stream(t.x,t.z,20)
      else this.ensureLot(site.id)
     }
    }
-   this.hot=active
+   this.hot=active;this.movingShapes=shapes
    if(this.tick%60===0)this.trimLots()
   }
  }

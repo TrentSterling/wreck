@@ -48,8 +48,21 @@ export function waterfront(scene,cloud){
    vec3 win=mix(vec3(.016,.032,.052),vec3(.24,.35,.41),cell*cell);
    diffuseColor.rgb=mix(diffuseColor.rgb,win,pane*.84);`)
  }
+ // Isolate the long spans. A single 500 m pier used to keep the whole
+ // port in both the frustum and the command buffer even facing inland.
+ const box=new T.BoxGeometry()
  const mesh=(data,material)=>{
-  const m=new T.InstancedMesh(new T.BoxGeometry(),material,data.length)
+  const sectors=new Map()
+  for(const item of data){
+   const e=item[0].elements
+   const key=Math.hypot(e[0],e[1],e[2])>100?'span':Math.floor(e[12]/80)
+   if(!sectors.has(key))sectors.set(key,[])
+   sectors.get(key).push(item)
+  }
+  for(const sector of sectors.values())batch(sector,material)
+ }
+ const batch=(data,material)=>{
+  const m=new T.InstancedMesh(box,material,data.length)
   data.forEach(([matrix,color],i)=>{m.setMatrixAt(i,matrix);m.setColorAt(i,color)})
   m.computeBoundingSphere();g.add(m);return m
  }
@@ -134,7 +147,7 @@ export function waterfront(scene,cloud){
     #include <colorspace_fragment>
    }`
  }))
- water.rotation.x=-Math.PI/2;water.position.set(0,-1.23,-196.5)
+ water.renderOrder=9;water.rotation.x=-Math.PI/2;water.position.set(0,-1.23,-196.5)
  water.onBeforeRender=()=>{water.material.uniforms.seconds.value=performance.now()*.001}
  g.add(water)
 }

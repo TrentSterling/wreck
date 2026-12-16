@@ -23,6 +23,7 @@ export function adaptiveQuality(coarse=false){
   const high=Math.min(Math.sqrt(2800000/pixels),dpr,1.5)
   const balanced=Math.min(Math.sqrt(1650000/pixels),high,1)
   const lite=Math.min(Math.sqrt(850000/pixels),balanced,.72)
+  if(setting==='economy')return Math.min(lite,.58,Math.sqrt(490000/pixels))
   if(setting!=='auto')return setting==='high'?high:setting==='balanced'?balanced:lite
   return [high,Math.sqrt(high*balanced),balanced,Math.sqrt(balanced*lite),lite,Math.min(lite,.55)][level]
  }
@@ -154,10 +155,23 @@ export function makeFinish(renderer,light){
  const geometry=new T.BufferGeometry()
  geometry.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3))
  const pass=new T.Mesh(geometry,mat),orthographic=new T.OrthographicCamera(-1,1,1,-1,0,1)
+ // Keep dynamic fracture shaders on the same output color space in both
+ // views. Switching to the canvas would compile a second set mid-collapse.
+ const copy=new T.Mesh(geometry,new T.ShaderMaterial({
+  uniforms:{image:uniforms.image},vertexShader,depthTest:false,depthWrite:false,
+  blending:T.NoBlending,toneMapped:false,fragmentShader:`
+   varying vec2 vUv;
+   uniform sampler2D image;
+   void main(){
+    gl_FragColor=texture2D(image,vUv);
+    #include <colorspace_fragment>
+   }`
+ }))
+ copy.frustumCulled=false
  const air=airPass(renderer,geometry,vertexShader,uniforms,light)
  pass.frustumCulled=false
  function render(scene,camera,quality,xray){
-  if(xray||quality==='lite'||!camera.isPerspectiveCamera||renderer.capabilities.isWebGL2===false){
+  if(quality==='lite'||!camera.isPerspectiveCamera||renderer.capabilities.isWebGL2===false){
    renderer.clear();renderer.render(scene,camera);return
   }
   renderer.getDrawingBufferSize(size)
@@ -170,9 +184,9 @@ export function makeFinish(renderer,light){
   uniforms.highDetail.value=quality==='high'
   renderer.setRenderTarget(target)
   renderer.clear();renderer.render(scene,camera)
-  air.render(size,camera,orthographic)
+  if(!xray)air.render(size,camera,orthographic)
   renderer.setRenderTarget(null)
-  renderer.clear();renderer.render(pass,orthographic)
+  renderer.clear();renderer.render(xray?copy:pass,orthographic)
  }
  function dispose(){air.dispose();target.dispose();geometry.dispose();mat.dispose()}
  return {render,dispose,air}

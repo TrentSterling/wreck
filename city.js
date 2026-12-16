@@ -7,8 +7,15 @@ import {buildCottage} from './cottages.js'
 import {buildUrban} from './urban.js'
 
 export function cityPlan(){
+ const it=citySteps()
+ let r=it.next()
+ while(!r.done)r=it.next()
+ return r.value
+}
+export function* citySteps(){
  const original=streetPlan(),{nodes,lots}=original,edges=Array.from(original.edges)
  for(let h=3;h<districts.length;h++){
+  if(h%4===0)yield
   const site=districts[h],start=nodes.length,{x:cx,z:cz,kind,seed,facing}=site
   function add(x,y,z,w,height,d,mat,color,role,rz=0,rx=0,shape){
    const id=nodes.length
