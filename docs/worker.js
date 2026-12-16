@@ -1,26 +1,52 @@
 import {Features} from './features.js'
-import {Simulation,init} from './simulation.js'
+import {Simulation,init} from './simulation.js?v=54'
 import {Vector3} from './three.core.js'
-import {cityPlan} from './city.js'
+import {cityPlan} from './city.js?v=54'
 import {packFaces} from './transfer.js'
-const plan=cityPlan()
-let pending=0
+// Let the WASM compiler get started while the JS thread lays out the city.
+const ready=init()
+const planStart=performance.now(),plan=cityPlan(),planMs=performance.now()-planStart
+let pending=0,timer=null,dirty=false,initMs=0,batchMs=0,snapshotMs=0,stalls=0
+const maxPending=2,maxChanges=2048,maxEvents=512
 let sim, paused=true,slow=false, clock=0,acc=0,epoch=0,free=[],windowStart=0,steps=0,hz=0,scan=false
 const dt=1000/60
 self.addEventListener('unhandledrejection',e=>postMessage({error:String(e.reason)}))
-const ready=init()
+// Returned pose buffers are acknowledgements. Never put a third frame
+// in the renderer queue, even when a slow GPU is handling a large collapse.
+function schedule(){
+ if(!sim||paused||timer!==null)return
+ if(pending>=maxPending&&(sim.changes.length>=maxChanges||sim.events.length>=maxEvents)){
+  stalls++
+  return // the next acknowledgement restarts the clock
+ }
+ const wait=(dt-acc)/(slow?.25:1)-(performance.now()-clock)
+ timer=setTimeout(update,Math.max(1,Math.ceil(wait)))
+}
+function cancel(){
+ if(timer!==null)clearTimeout(timer)
+ timer=null
+}
 function update(){
+ timer=null
  if(!sim||paused)return
  const now=performance.now()
  acc=Math.min(70,acc+(now-clock)*(slow?.25:1));clock=now
  let stepsNow=0,started=performance.now()
- while(acc>=dt&&stepsNow<3){sim.step();stepsNow++;steps++;acc-=dt;if(performance.now()-started>12)break}
- if(!stepsNow)return
+ while(acc>=dt&&stepsNow<3){
+  sim.step();stepsNow++;steps++;acc-=dt
+  if(performance.now()-started>12||sim.changes.length>=maxChanges||sim.events.length>=maxEvents)break
+ }
+ if(!stepsNow){schedule();return}
+ batchMs=performance.now()-started
  if(now-windowStart>500){hz=steps*1000/(now-windowStart);windowStart=now;steps=0}
  // Coalesce poses while the renderer is busy, keeping every topology change.
- if(pending<2||sim.changes.length>4000)send()
+ send()
+ schedule()
 }
 function send(){
+ if(pending>=maxPending){dirty=true;return}
+ dirty=false
+ const start=performance.now()
  const t=sim.player.translation(),n=sim.bodies.size*8
  let buf=free.pop()
  if(!buf||buf.length<n)buf=new Float32Array(Math.max(1024,Math.ceil(n*1.5)))
@@ -35,29 +61,40 @@ function send(){
  const target=sim.held?.rb.translation()
  const polygons=packFaces(sim.changes)
  pending++
- postMessage({epoch,buf,j,tick:sim.tick,extras:sim.features.snapshot(),polygons,focus:scan?sim.inspect():null,changes:sim.changes,events:sim.events,eye:[t.x,t.y+.795,t.z],
+ postMessage({epoch,workerStats:[planMs,initMs,batchMs,snapshotMs,stalls],buf,j,tick:sim.tick,extras:sim.features.snapshot(),polygons,focus:scan?sim.inspect():null,changes:sim.changes,events:sim.events,eye:[t.x,t.y+.795,t.z],
   stats:[sim.destroyed,sim.graph.broken,sim.bodies.size,active,sim.physics||0,hz,sim.scan.mode,sim.fractures,sim.n.length-sim.base,sim.rims.size,sim.resident.size,sim.trails,sim.masonry.active.size,sim.masonry.released,sim.damage.scarCount,sim.damage.splits,sim.cutVolume,sim.cutError,sim.rejectedCuts,sim.masonry.bonded,sim.masonry.skipped],
   held:target?[target.x,target.y,target.z]:null,rockets:sim.rockets.map(r=>r.p.toArray())},polygons?[buf.buffer,polygons.buffer]:[buf.buffer])
- sim.changes=[];sim.events=[]
+ snapshotMs=performance.now()-start
+ sim.changes.length=sim.events.length=0
 }
 self.onmessage=async({data:d})=>{
  await ready
  if(d.init){
-  hz=0;pending=0;
-  sim?.dispose();epoch=d.epoch;sim=new Simulation(plan,d.boxes,d.spawn);new Features(sim,d.scenery);paused=true;acc=0;send();return
+  cancel()
+  const start=performance.now()
+  hz=pending=stalls=batchMs=snapshotMs=steps=0
+  dirty=false
+  sim?.dispose();epoch=d.epoch;sim=new Simulation(plan,d.boxes,d.spawn);new Features(sim,d.scenery);paused=true;acc=0;initMs=performance.now()-start;send();return
  }
- if(d.buf){if(d.epoch===epoch)pending=Math.max(0,pending-1);if(free.length<3)free.push(d.buf);return}
+ if(d.buf){
+  if(d.epoch!==epoch)return
+  pending=Math.max(0,pending-1)
+  if(free.length<maxPending)free.push(d.buf)
+  if(dirty)send()
+  schedule()
+  return
+ }
  if(!sim||epoch!==d.epoch)return
  if(d.releaseBall)sim.damage.dropBall()
  if(d.action)sim.features.act(d.action,new Vector3(...(d.origin||[0,0,0])),new Vector3(...(d.dir||[0,0,-1])),d.args)
  if(d.travel){sim.features.act('exit');sim.features.act('cancel');sim.travel(...d.travel);send()}
  if(d.look)sim.input.dir=d.look
- if(d.scan!==undefined){scan=d.scan;if(paused)send()}
- if(d.pause!==undefined){paused=d.pause;clock=windowStart=performance.now();steps=0;if(paused&&sim.changes.length)send()}
+ if(d.scan!==undefined){scan=d.scan;if(paused&&scan)send()}
+ if(d.pause!==undefined){paused=d.pause;clock=windowStart=performance.now();steps=0;if(paused){cancel();if(sim.changes.length||sim.events.length)send()}}
  if(d.slow!==undefined)slow=d.slow
  if(d.drop)sim.held=null
  if(d.input){if(sim.input.jump)d.input.jump=true;sim.input=d.input}
  if(d.distance)sim.holdDist=Math.max(2,Math.min(12,sim.holdDist+d.distance))
  if(d.fire!==undefined)sim.fire(d.fire,new Vector3(...d.origin),new Vector3(...d.dir),d.xray,d.loose)
+ if(d.pause!==undefined||d.slow!==undefined){cancel();schedule()}
 }
-setInterval(update,6)

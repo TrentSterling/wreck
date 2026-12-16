@@ -21,9 +21,10 @@ function tile(p,n,w,h,srgb=true){
   t.generateMipmaps=true;t.repeat.set(1/w,1/h);t.anisotropy=2;t.needsUpdate=true;
   return t;
 }
-function texture(n,w,h,fn){
+function* texture(n,w,h,fn){
   const p=new Uint8ClampedArray(n*n*4);
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    if(x===0&&y%32===0)yield;
     const i=(x+y*n)*4,c=fn((x+.5)/n,(y+.5)/n,hash(x,y)-.5);
     p[i]=p[i+1]=p[i+2]=c;p[i+3]=255;
   }
@@ -33,9 +34,10 @@ function texture(n,w,h,fn){
 // One shared, filtered sample per exterior fragment. Wide damp patches, gravity
 // streaks, flaked finish and salt bloom inhabit separate channels. Generation
 // happens once, away from the frame loop and the destruction worker.
-function weatherMap(){
+function* weatherMap(){
   const n=512,p=new Uint8ClampedArray(n*n*4);
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    if(x===0&&y%32===0)yield;
     const i=(x+y*n)*4,u=(x+.5)/n,v=(y+.5)/n,g=hash(x,y)-.5;
     const wide=noise(u,v,5,4),patch=noise(u+.3,v,13,12);
     const grain=noise(u,v,171,146),crust=noise(u+.1,v,47,34);
@@ -55,9 +57,10 @@ function weatherMap(){
 
 // RG stores running bond. BA stores aligned headers and bed faces. Each
 // pair is clay luminance and a filtered mortar mask, avoiding shader loops.
-function masonryMap(){
+function* masonryMap(){
   const n=512,p=new Uint8ClampedArray(n*n*4);
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    if(x===0&&y%32===0)yield;
     const i=(x+y*n)*4,u=(x+.5)/n,v=(y+.5)/n,g=hash(x,y)-.5;
     const crumb=noise(u,v,114,137),clay=noise(u,v,42,49),dust=noise(u+.3,v,16,13);
     const row=v*16,j=row|0,hy=fract(row),ragged=(crumb-.53)*.057+.025*g;
@@ -408,9 +411,15 @@ function surface(name,map,stains,options={}){
   return mat;
 }
 export function materials(){
-  const stains=weatherMap();
+  const it=materialSteps()
+  let r=it.next()
+  while(!r.done)r=it.next()
+  return r.value
+}
+export function* materialSteps(){
+  const stains=yield* weatherMap();
   const build=(name,map,options)=>surface(name,map,stains,options);
-  const wood=texture(512,1.9,.64,(u,v,g)=>{
+  const wood=yield* texture(512,1.9,.64,(u,v,g)=>{
     // Sag the grain around two knots, preserving periodic boundaries.
     const dx=(u<.5?u-.228:u-.77)*2.15,dy=v-(u<.5?.635:.31);
     const r2=dx*dx+dy*dy,bend=Math.max(0,1-r2*18);
@@ -422,49 +431,49 @@ export function materials(){
     return 177+35*warp+46*warm+39*pore-65*ribbon**6+g*26-knot-
       (pore<.112?37:0)-(ribbon<.1?check*103:0);
   });
-  const brick=masonryMap();
-  const clay=texture(256,.42,.26,(u,v,g)=>{
+  const brick=yield* masonryMap();
+  const clay=yield* texture(256,.42,.26,(u,v,g)=>{
     const crust=noise(u,v,25,32),ash=noise(u,v,6,8),pore=noise(u,v,91,76);
     const pit=clamp((.55*crust+.45*pore+.13*g-.66)*6);
     return 176+ash*41+crust*18+pore*39+g*37-pit*73-(g<-.447?36:0);
   });
-  const roof=texture(512,2.1,1.36,(u,v,g)=>{
+  const roof=yield* texture(512,2.1,1.36,(u,v,g)=>{
     const y=v*8,x=u*7+((y|0)%2)*.5,fy=fract(y),fx=fract(x);
     const shingle=hash((x|0)%7,y|0),dapple=noise(u,v,44,33);
     const frayed=.038*dapple+.018*g;
     return 176+shingle*58+g*61+dapple*39-(fx<.016+frayed?105:0)-
       119*fy**5+(fy<.021+frayed?32:0)-(dapple+.21*g<.15?64:0);
   });
-  const concrete=texture(256,1.5,1.5,(u,v,g)=>{
+  const concrete=yield* texture(256,1.5,1.5,(u,v,g)=>{
     const patches=noise(u,v,7),pits=noise(u,v,93),stones=noise(u,v,36);
     const flaw=Math.abs(.68*patches+.32*stones-.37+.074*(pits-.5));
     const crack=flaw<.011&&stones<.51?64:0;
     return 176+48*patches+22*stones+24*pits+g*43-(g<-.462?43:0)-
       (pits<.18?67:pits<.225?-17:0)-crack;
   });
-  const paint=texture(256,1.32,.76,(u,v,g)=>{
+  const paint=yield* texture(256,1.32,.76,(u,v,g)=>{
     const coat=noise(u,v,6,7),grain=noise(u,v,7,101),scratch=noise(u,v,3,205);
     const chip=coat*.57+scratch*.34+grain*.09+g*.09;
     return (chip<.19?101:chip<.214?224:208)+27*coat+23*grain+12*scratch+g*18-
       (coat>.705&&scratch<.13?66:0);
   });
-  const fabric=texture(128,.25,.25,(u,v,g)=>211+20*Math.cos(u*201.062)+16*Math.sin(v*201.062)+g*26+noise(u,v,9)*13);
-  const siding=texture(512,1.6,1.536,(u,v,g)=>{
+  const fabric=yield* texture(128,.25,.25,(u,v,g)=>211+20*Math.cos(u*201.062)+16*Math.sin(v*201.062)+g*26+noise(u,v,9)*13);
+  const siding=yield* texture(512,1.6,1.536,(u,v,g)=>{
     const f=fract(v*8),grain=noise(u,v+.006*noise(u,v,5,13),5,189);
     const rain=noise(u,v,110,8),cloud=noise(u,v,6,9);
     const drip=clamp((.3-rain)*4)*clamp(1.45*f+.72*cloud-.72);
     const flake=clamp((grain*.52+rain*.21+cloud*.27+.14*g-.78)*14);
     return 204+32*grain+21*cloud+12*rain+g*16-95*f**8+(f<.056?26:0)-drip*58-flake*99;
   });
-  const metal=texture(128,.5,.5,(u,v,g)=>{
+  const metal=yield* texture(128,.5,.5,(u,v,g)=>{
     const scratch=noise(u,v,3,111),oil=noise(u,v,7,4);
     return 189+42*scratch+g*23+oil*34-(scratch<.14&&oil<.43?56:0);
   });
-  const plaster=texture(256,1.25,1.25,(u,v,g)=>{
+  const plaster=yield* texture(256,1.25,1.25,(u,v,g)=>{
     const coat=noise(u,v,5),pock=noise(u,v,82);
     return 207+23*coat+19*noise(u,v,28)+17*pock+g*29-(pock<.09&&coat<.42?61:0);
   });
-  const glass=texture(128,1,1,(u,v,g)=>228+noise(u,v,48,2)*22+g*6+noise(u,v,13,3)*11);
+  const glass=yield* texture(128,1,1,(u,v,g)=>228+noise(u,v,48,2)*22+g*6+noise(u,v,13,3)*11);
   return {
     wood:build('wood',wood),siding:build('siding',siding),
     brick:build('brick',brick),clay:build('clay',clay),concrete:build('concrete',concrete),

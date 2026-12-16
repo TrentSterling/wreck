@@ -1,4 +1,4 @@
-import {waterfront} from './waterfront.js'
+import {waterfront} from './waterfront.js?v=54'
 import * as T from './three.module.js';
 
 import {districts,streets} from './layout.js';
@@ -6,14 +6,28 @@ import {districts,streets} from './layout.js';
 // Build static terrain and instanced, movable pieces in the same coordinate frame.
 // Only send collision dimensions and attachment IDs across the worker boundary.
 export function buildStreet(scene, solid) {
+  const steps=buildStreetSteps(scene,solid)
+  let step
+  do{step=steps.next()}while(!step.done)
+  return step.value
+}
+
+// Keep identical random streams across synchronous and time-sliced builds.
+export function* buildStreetSteps(scene,solid){
   let seed = 592715;
   const rand = (min=0,max=1) => (seed = Math.imul(1664525,seed)+1013904223>>>0)/4294967296*(max-min)+min;
   const pick = a=>a[Math.floor(rand(0,a.length))];
   const V=(...args)=>new T.Vector3(...args), C=c=>new T.Color(c);
   const group=new T.Group(); group.name='Sycamore Avenue'; scene.add(group);
-  const bitmap=(width,height,fn,linear=false)=>{
+  function finish(task){
+    let step
+    do{step=task.next()}while(!step.done)
+    return step.value
+  }
+  function bitmap(...args){return finish(bitmapSteps(...args))}
+  function* bitmapSteps(width,height,fn,linear=false){
     const cn=document.createElement('canvas');cn.width=width;cn.height=height;
-    const ctx=cn.getContext('2d');fn(ctx,width,height);
+    const ctx=cn.getContext('2d'),task=fn(ctx,width,height);if(task?.next)yield* task;
     const t=new T.CanvasTexture(cn);
     t.wrapS=t.wrapT=T.RepeatWrapping;
     if(!linear)t.colorSpace=T.SRGBColorSpace;
@@ -28,17 +42,21 @@ export function buildStreet(scene, solid) {
     const p=i&(n-1),q=(i+1)&(n-1),s=(j&(n-1))*N,t=((j+1)&(n-1))*N;
     return (base[s+p]*(1-a)+base[s+q]*a)*(1-b)+(base[t+p]*(1-a)+base[t+q]*a)*b;
   }
-  function pixels(ctx,n,gen,grade){
+  function pixels(...args){finish(pixelsSteps(...args))}
+  function* pixelsSteps(ctx,n,gen,grade){
     const data=ctx.createImageData(n,ctx.canvas.height),p=data.data;
-    for(let y=0,k=0;y<ctx.canvas.height;y++)for(let x=0;x<n;x++,k+=4){
-      p[k]=p[k+1]=p[k+2]=gen(x,y);p[k+3]=255;
-      if(grade)grade(x,y,p,k);
+    for(let y=0,k=0;y<ctx.canvas.height;y++){
+      if(y&&!(y%32)&&n>=512)yield;
+      for(let x=0;x<n;x++,k+=4){
+        p[k]=p[k+1]=p[k+2]=gen(x,y);p[k+3]=255;
+        if(grade)grade(x,y,p,k);
+      }
     }
     ctx.putImageData(data,0,0);
   }
   // Warp the low octaves once. Billows, their shadow sample and a higher
   // layer of wind-stretched ice clouds all reuse this mipmapped field.
-  const cloudMap=bitmap(512,512,(g,n)=>pixels(g,n,(x,y)=>{
+  const cloudMap=yield* bitmapSteps(512,512,(g,n)=>pixelsSteps(g,n,(x,y)=>{
     const a=x+36*(noise(x/32+3.7,y/32,16)-.5)+10*(noise(x/8,y/8,64)-.5);
     const b=y+36*(noise(x/32,y/32+7.1,16)-.5)+10*(noise(x/8+17,y/8,64)-.5);
     return 255*(.48*noise(a/64,b/64,8)+.24*noise(a/32,b/32,16)+
@@ -104,15 +122,17 @@ export function buildStreet(scene, solid) {
     g.strokeStyle='#231e1baa';g.lineWidth=width;g.stroke();
     for(const [u,v,a] of arms)crack(g,u,v,a,Math.floor(wear(4,14)),width*.54,false);
   }
-  const turf=bitmap(512,512,(g,n)=>{
+  yield;
+  const turf=yield* bitmapSteps(512,512,function*(g,n){
     // Patchy yellow blades give way to warmer bare earth at the dry end.
-    pixels(g,n,(x,y)=>128+60*noise(x/64,y/64,8)+27*noise(x/16,y/16,32)+27*noise(x/4,y/4,128)+rand(-32,32)+7*Math.sin(4*Math.PI*x/n),
+    yield* pixelsSteps(g,n,(x,y)=>128+60*noise(x/64,y/64,8)+27*noise(x/16,y/16,32)+27*noise(x/4,y/4,128)+rand(-32,32)+7*Math.sin(4*Math.PI*x/n),
       (x,y,p,i)=>{
         const dry=noise((x+72)/32,(y-45)/32,16)*.64+noise(x/8,y/8,64)*.23+wear()*.13;
         const straw=sat((dry-.54)*4.4),dirt=sat((dry-.69)*6);
         p[i]+=39*straw-29*dirt;p[i+1]-=22*straw+57*dirt;p[i+2]+=9*straw+16*dirt;
       });
     for(let i=0;i<11500;i++){
+      if(!(i%2048))yield;
       g.strokeStyle=rand()<.5?'#f9ffc54a':'#183e1538';let x=rand(0,n),y=rand(0,n);
       g.beginPath();g.moveTo(x,y);g.lineTo(x+rand(-2,2),y-rand(1,5));g.stroke();
     }
@@ -123,10 +143,11 @@ export function buildStreet(scene, solid) {
       g.beginPath();g.ellipse(x,y,wear(1.1,3),wear(.45,1.4),wear(0,3.14),0,6.284);g.fill();
     }
   });
-  const road=bitmap(768,512,(g,n)=>{
+  yield;
+  const road=yield* bitmapSteps(768,512,function*(g,n){
     // The grain is isotropic. Four longitudinal wheel tracks pass through
     // lighter aggregate and change in strength across the lane.
-    pixels(g,n,(x,y)=>{
+    yield* pixelsSteps(g,n,(x,y)=>{
       const u=x/n,v=y/512;
       const gravel=noise(u*128,v*128,128),stone=rand(-51,47);
       const axle=Math.abs(Math.abs(y%256-128)-55);
@@ -157,6 +178,7 @@ export function buildStreet(scene, solid) {
       }
     }
   });
+  yield;
   const cement=bitmap(128,128,(g,n)=>pixels(g,n,(x,y)=>173+58*noise(x/16,y/16,8)+22*noise(x/4,y/4,32)+rand(-42,25)));
   // Chipped enamel and flaking road paint. Project the latter in street metres
   // so a stop bar and a fifty-metre lane line wear at the same scale.
@@ -173,6 +195,7 @@ export function buildStreet(scene, solid) {
   });
   // Broad paved areas use one combined mesh per surface. Independent UV scales
   // keep the grain, curb lines and wheel tracks aligned at every intersection.
+  yield;
   const concrete=bitmap(256,256,(g,n)=>{
     pixels(g,n,(x,y)=>{
       const edge=Math.min(x,y,n-1-x,n-1-y);
@@ -205,6 +228,7 @@ export function buildStreet(scene, solid) {
     index.push(i,i+1,i+2,i+2,i+3,i);
   }
   const unit=new T.BoxGeometry(),plane=new T.PlaneGeometry(),pole=new T.CylinderGeometry(.44,.55,1,6);
+  yield;
   const hill=new T.IcosahedronGeometry(1,1),leaf=new T.SphereGeometry(1,7,4),bud=new T.OctahedronGeometry(1,0);
   const worldMat=new T.MeshLambertMaterial(),finishMat=new T.MeshLambertMaterial({map:enamel}),cementMat=new T.MeshLambertMaterial({map:cement});
   const shadowMat=new T.MeshBasicMaterial({map:shadow,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-.5,polygonOffsetUnits:-2});
@@ -221,6 +245,10 @@ export function buildStreet(scene, solid) {
     return owner;
   }
   function add(key,geo,x,y,z,w,h,d,c,rotation=0,mat=worldMat,shadows=true){
+    // Spatial batches keep the camera and shadow pass from submitting
+    // every sidewalk and tree in the city. Keep the assigned key on refs.
+    if(key==='walk'||key==='grass'||key==='canopies')
+      key+='@'+Math.floor((x+150)/100)+','+Math.floor((z+152)/94)
     if(!batches.has(key))batches.set(key,{geo,mat,shadows,entries:[]});
     const q=rotation?.isQuaternion?rotation:new T.Quaternion().setFromAxisAngle(V(0,1,0),rotation);
     if(owner>=0)refs[owner].push([key,batches.get(key).entries.length]);
@@ -307,6 +335,7 @@ export function buildStreet(scene, solid) {
   }
   const ledge=(x,z,w,d)=>add('edging',unit,x,.033,z,w,.094,d,curb,0,cementMat,false);
   for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){
+    if(j===-2)yield;
     const x=i*60,z=j*56-12;
     patch(road,0xada9a1,x,z,48,4,6,.5);
     for(const s of [-1,1]){
@@ -324,6 +353,7 @@ export function buildStreet(scene, solid) {
       mark(x+23.8*s,z,.12,3.34,chalk);
     }
   }
+  yield;
   waterfront(scene,cloudMap);
   // Keep the north shore clear without changing the city seed.
   for(const s of [-1,1]){
@@ -340,6 +370,7 @@ export function buildStreet(scene, solid) {
   // All street-name blades share one texture atlas and draw call. Both
   // directions are readable since each sign has a separate reverse face.
   const labels=['1st Ave','2nd Ave','3rd Ave','4th Ave','5th Ave','6th Ave',...streets.map(s=>s+' St')];
+  yield;
   const atlas=bitmap(512,1536,g=>{
     g.font='bold 76px sans-serif';g.textBaseline='middle';g.textAlign='center';
     labels.forEach((name,k)=>{
@@ -427,6 +458,7 @@ export function buildStreet(scene, solid) {
   signs.setAttribute('labelRow',new T.InstancedBufferAttribute(new Float32Array(rows),1));
   // A small, reusable foliage texture and leaf sprays keep the canopies
   // legible at street level without individual geometry for each leaf.
+  yield;
   const dappling=bitmap(128,128,(g,n)=>{
     pixels(g,n,(x,y)=>172+81*noise(x/16,y/16,8)+rand(-6,5));
     for(let j=0;j<720;j++){
@@ -524,6 +556,7 @@ export function buildStreet(scene, solid) {
   }
 
   for(const {x,z,kind,facing:f,i,id} of districts){
+    if(id%16===0)yield;
     const side=Math.sign(x-i*60),width=side?16.5:15,mid=x+side*.75;
     const home=kind==='ranch'||kind==='villa'||kind==='house',hero=id<3;
     if(home){
@@ -561,6 +594,7 @@ export function buildStreet(scene, solid) {
       }
     }
   }
+  yield;
   for(const [map,{v,uv,rgb,index}] of land){
     const geo=new T.BufferGeometry();
     geo.setAttribute('position',new T.Float32BufferAttribute(v,3));
@@ -570,12 +604,23 @@ export function buildStreet(scene, solid) {
     const mat=new T.MeshLambertMaterial({vertexColors:true,map});
     const mesh=new T.Mesh(geo,mat);mesh.receiveShadow=true;group.add(mesh);
   }
+  yield;
   for(const [key,{geo,mat,entries,shadows}] of batches){
     const mesh=new T.InstancedMesh(geo,mat,entries.length);
     mesh.name='Scenery / '+key;
     entries.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,c)});
     mesh.castShadow=shadows;mesh.receiveShadow=key!=='ridges'&&key!=='contact';
-    mesh.computeBoundingSphere();group.add(mesh);
+    mesh.computeBoundingSphere()
+    // Trees can fly out of their home cell. Grow bounds on each move.
+    if(key.startsWith('canopies@')){
+      const temp=new T.Sphere()
+      mesh.setMatrixAt=function(i,m){
+        T.InstancedMesh.prototype.setMatrixAt.call(this,i,m)
+        if(m.elements[0]||m.elements[1]||m.elements[2])
+          this.boundingSphere.union(temp.copy(geo.boundingSphere).applyMatrix4(m))
+      }
+    }
+    group.add(mesh);
   }
   return pieces;
 }

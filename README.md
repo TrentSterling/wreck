@@ -4,6 +4,12 @@
 
 A desktop browser demolition sandbox. Pry a single brick out of a wall, tear open a shutter, or pull the supports out of a building and watch the roof come down. Turn on structural X-ray to see what is still holding together.
 
+## Performance · 5.4
+
+City generation runs in slices. Startup prepares structural joint positions and renders a first X-ray frame behind the loading screen. Moving through the city updates changed lots and reuses fracture buffers. Slow displays apply backpressure to worker snapshots while retaining pending structural edits.
+
+Use **H** for the saved Low power setting. Press **P** for main thread, sampled GPU (when supported), worker and startup times. X swap RAF measures from the toggle through the animation callback after the first switched draw, an approximation of responsiveness. Run `npm run bench` for repeatable simulation workloads. Browser rendering time is outside those measurements.
+
 ## North Quay · 5.3
 
 Start in the ferry hall at 251 Oak St. Keep the hammer aimed at the red tile column to expose the core, break the support and drop the gallery. Press **G** for the mural, ticket kiosk, glass canopy, waterfront and Foundry 5. The hall replaces one industrial lot in the 150-building map. The far shore, bridge and water are background scenery.

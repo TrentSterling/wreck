@@ -5,17 +5,31 @@ import {brickRain} from './brick-rain.js'
 import {courses} from './courses.js'
 import {Tape} from './tape.js'
 import * as T from './three.module.js'
-import {shardRenderer} from './shard-render.js'
-import {materials} from './materials.js'
+import {shardRenderer} from './shard-render.js?v=54'
+import {materialSteps} from './materials.js?v=54'
 import {isPlankFloor,boardCount} from './fracture.js'
 const V=(...v)=>new T.Vector3(...v), M=()=>new T.Matrix4(), Q=()=>new T.Quaternion()
 const unit=V(1,1,1),empty=M().makeScale(0,0,0),temp=M(),tmp=M()
 export function buildRenderer(scene,plan){
- const mats=materials(),geo=new T.BoxGeometry(),batches={},byId=[],dirty=new Set(),moving=new Map(),groups=new Map()
+ const it=build(scene,plan)
+ let r=it.next()
+ while(!r.done)r=it.next()
+ return r.value
+}
+export async function buildRendererAsync(scene,plan,yieldFn){
+ const it=build(scene,plan)
+ let r=it.next()
+ while(!r.done){await yieldFn();r=it.next()}
+ return r.value
+}
+function* build(scene,plan){
+ const mats=yield* materialSteps(),geo=new T.BoxGeometry(),batches={},byId=[],dirty=new Set(),moving=new Map(),groups=new Map()
+ yield
  const scars=damageView(scene,mats)
  const shards=shardRenderer(scene,mats),bricks=brickRenderer(scene,mats,plan.nodes),walls=new Map(),detail=new Map()
+ yield
  const tape=new Tape((a,tint)=>{
-  if(a.idx<0&&!a.shard&&!a.hidden)repack=true
+  if(a.idx<0&&!a.shard&&!a.hidden){repack=true;changedLots.add(a.p.lot)}
   bake(a,tint)
  },a=>{
   const pool=a.shard.clay?bricks:shards
@@ -42,9 +56,11 @@ export function buildRenderer(scene,plan){
    }
  }
  let visible=0,repack=true
+ const changedLots=new Set(),movingLots=new Set()
  const lotBatches=plan.lots.map(()=>[])
  const lotEdges=plan.lots.map(()=>[])
  for(let i=0;i<plan.edges.length;i+=2)lotEdges[plan.nodes[plan.edges[i]].lot].push(i)
+ yield
  const jointCache=new Map()
  const ice=new T.Color(0xb8eeff),foot=new T.Color(0x6585ba),loaded=new T.Color(0xff4326),loose=new T.Color(0xff9644)
  const tint0=new T.Color(),sockets=[]
@@ -63,6 +79,7 @@ export function buildRenderer(scene,plan){
   if(k==='clay')continue
   const count=plan.nodes.filter(p=>p.mat===k).length
   const mesh=new T.InstancedMesh(geo.clone(),m,Math.max(24,count+64))
+  mesh.items=[]
   const origin=new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*3),3)
   mesh.geometry.setAttribute('restOrigin',origin.setUsage(T.DynamicDrawUsage))
   if(k==='wood'){
@@ -180,10 +197,10 @@ export function buildRenderer(scene,plan){
   mesh.lo=Math.min(mesh.lo??idx,idx);mesh.hi=Math.max(mesh.hi??idx,idx);dirty.add(mesh)
   if(tint){
    mesh.setColorAt(idx,color||tint0.set(p.color))
-   mesh.instanceColor.needsUpdate=true
+   mesh.tintLo=Math.min(mesh.tintLo??idx,idx);mesh.tintHi=Math.max(mesh.tintHi??idx,idx)
   }
  }
- // Joint positions are invariant in rest space. Precompute once, lazily.
+ // Joint positions are invariant in rest space. Prepare once in loading slices.
  function buildSockets(h){
   const list=[]
   const e=plan.edges,x=V(),y=V(),lo=V(-.5,-.5,-.5),hi=V(.5,.5,.5)
@@ -200,6 +217,7 @@ export function buildRenderer(scene,plan){
  function nails(){
   pins.visible=xray;if(!xray)return
   sockets.length=0
+  sockets.revision=(sockets.revision||0)+1
   for(let h=0;h<levels.length;h++)if(levels[h]===1)sockets.push(...(jointCache.get(h)||buildSockets(h)))
   pins.count=0
   for(const e of sockets){
@@ -215,7 +233,8 @@ export function buildRenderer(scene,plan){
   settled.length=elapsedTime=trimAt=0;beds.clear();checkDeck=false
   loss.fill(0);levels.fill(-1);repack=true
   for(const lot of lotBatches)lot.length=0
-  for(const mesh of Object.values(batches))mesh.count=0
+  movingLots.clear();changedLots.clear();visible=0
+  for(const mesh of Object.values(batches)){mesh.count=0;mesh.items.length=0}
   for(const node of plan.nodes)put(node)
   nails()
  }
@@ -231,35 +250,44 @@ export function buildRenderer(scene,plan){
    const dx=s.x-x,dz=s.z-z,dist=Math.hypot(dx,dz),old=levels[s.id]
    const facing=yawLen<.52||dist<39||dx*view.x+dz*view.z>yawLen*(cos*dist-(old>0?27:18))
    const level=facing&&dist<far+(old>0?5:0)?(dist<43+(old===1?5:0)?1:dist<76+(old===2?5:0)?2:3):0
-   if(level!==old){levels[s.id]=level;repack=true}
+   if(level!==old){levels[s.id]=level;changedLots.add(s.id);repack=true}
   }
   nearby(camera)
   if(!repack)return
   for(const [id,panel] of walls)visibility(id,panel)
-  for(const m of Object.values(batches))m.count=0
-  visible=0
-  for(let h=0;h<levels.length;h++){
+  // Lots entering or leaving a distance band only touch their own slots.
+  // A tail swap keeps each material dense without rebuilding the whole city.
+  for(const h of movingLots)changedLots.add(h)
+  for(const h of changedLots){
    const level=levels[h]
    for(const a of lotBatches[h]){
-    a.idx=-1
-    if(a.hidden||xray&&!a.p.core)continue
-    if(!level||a.lod<level){
-     if(!a.detached)continue
-     const t=a.current.elements
-     if((x-t[12])**2+(z-t[14])**2>55*55)continue
-    }
-    a.idx=a.mesh.count++
-    a.mesh.geometry.attributes.restOrigin.setXYZ(a.idx,a.p.x,a.p.y,a.p.z)
-    if(a.mesh===batches.wood)a.mesh.geometry.attributes.boardCount.setX(a.idx,a.boards)
-    bake(a,true);visible++
+    const m=a.mesh,t=a.current.elements
+    const include=!a.hidden&&(!xray||a.p.core)&&(
+     (level&&a.lod>=level)||(a.detached&&(x-t[12])**2+(z-t[14])**2<=55*55))
+    let dst=a
+    if(!include){
+     if(a.idx<0)continue
+     const i=a.idx
+     a.idx=-1;visible--
+     dst=m.items.pop()
+     if(i===--m.count)continue
+     dst.idx=i
+    }else if(a.idx<0){a.idx=m.count++;visible++}
+    const i=dst.idx
+    m.items[i]=dst
+    m.geometry.attributes.restOrigin.setXYZ(i,dst.p.x,dst.p.y,dst.p.z)
+    if(m===batches.wood)m.geometry.attributes.boardCount.setX(i,dst.boards)
+    m.from=Math.min(m.from??i,i);m.to=Math.max(m.to??i,i)
+    bake(dst,true)
    }
   }
-  for(const m of Object.values(batches))if(m.count){
-   const origins=m.geometry.attributes.restOrigin
-   origins.clearUpdateRanges();origins.addUpdateRange(0,m.count*3);origins.needsUpdate=true
-   const boards=m.geometry.attributes.boardCount
-   if(boards){boards.clearUpdateRanges();boards.addUpdateRange(0,m.count);boards.needsUpdate=true}
-   m.instanceColor.clearUpdateRanges();m.instanceColor.addUpdateRange(0,m.count*3)
+  changedLots.clear()
+  for(const m of Object.values(batches))if(m.from!=null){
+   for(const attr of [m.geometry.attributes.restOrigin,m.geometry.attributes.boardCount]){
+    if(!attr)continue
+    attr.clearUpdateRanges();attr.addUpdateRange(m.from*attr.itemSize,(m.to-m.from+1)*attr.itemSize);attr.needsUpdate=true
+   }
+   m.from=m.to=undefined
   }
   scars.cull();repack=false;nails()
  }
@@ -467,7 +495,7 @@ export function buildRenderer(scene,plan){
    if(op==='gone')for(const i of id){
     const a=byId[i]
     if(i<plan.nodes.length){
-     loss[a.p.lot]++
+     loss[a.p.lot]++;movingLots.add(a.p.lot)
      if(a.p.role==='floor'||a.p.role==='foundation')checkDeck=true
     }
     tape.mark(a);a.detached=true;if(xray)bake(a,true)
@@ -524,13 +552,38 @@ export function buildRenderer(scene,plan){
    for(const a of g.items){a.current.multiplyMatrices(temp,a.rest);tape.mark(a);bake(a)}
   }
   for(const mesh of dirty){
+   if(mesh.tintLo!=null){
+    mesh.instanceColor.clearUpdateRanges()
+    mesh.instanceColor.addUpdateRange(mesh.tintLo*3,(mesh.tintHi-mesh.tintLo+1)*3)
+    mesh.instanceColor.needsUpdate=true;mesh.tintLo=mesh.tintHi=undefined
+   }
    mesh.instanceMatrix.clearUpdateRanges()
    mesh.instanceMatrix.addUpdateRange(mesh.lo*16,(mesh.hi-mesh.lo+1)*16)
    mesh.instanceMatrix.needsUpdate=true;mesh.lo=mesh.hi=undefined
   }
   dirty.clear();shards.flush();rain.update(elapsed,camera.position);bricks.flush()
  }
- reset()
+ // New instances already start clean. Reserve full reset for rebuilds.
+ yield
+ let start=performance.now()
+ for(let i=0;i<plan.nodes.length;i++){
+  put(plan.nodes[i])
+  if((i&1023)===1023&&performance.now()-start>6){yield;start=performance.now()}
+ }
+ for(let h=0;h<lotEdges.length;h++){
+  buildSockets(h)
+  if(performance.now()-start>6){yield;start=performance.now()}
+ }
+ nails()
  return {reset,accept,draw,tape,pickBrick:rain.pick,byId,pins,sockets,batches,loss,get visible(){return visible},get drifting(){return pieces.length+rain.count},get settled(){return settled.length},get visualBricks(){return rain.count},
-  setX(x){xray=x;rain.setX(x);repack=true;for(const a of extras)bake(a,true);nails()}}
+  setX(x){
+   // X-ray changes the membership and tint of every batch. Rebuild
+   // in lot order so plank attributes and transparent layers stay stable.
+   for(const m of Object.values(batches)){
+    for(const a of m.items)a.idx=-1
+    m.items.length=m.count=0
+   }
+   visible=0;changedLots.clear()
+   for(let h=0;h<levels.length;h++)if(levels[h]>0)changedLots.add(h)
+   xray=x;rain.setX(x);repack=true;for(const a of extras)bake(a,true);pins.visible=x}}
 }
