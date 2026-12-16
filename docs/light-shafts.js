@@ -45,14 +45,14 @@ const fogShader=`
        float fall=max(0.,1.-dot(dv,dv));
        dust+=density[j]*fall*fall;
      }
-     float thick=.0044*(1.-.66*smoothstep(2.,17.,q.y))+min(.14,dust);
+     float thick=.0044*(1.-.66*smoothstep(2.,17.,q.y))+min(.20,dust*1.44);
      float tau=thick*dl;
      light+=tau*lit*max(.18,1.-haze*.75);
      haze+=tau;
      q+=offset;shadow+=ds;
    }
    float angle=clamp(.5+.5*dot(ray,sunDir),0.,1.);
-   float scatter=.45+.55*angle*angle+1.8*pow(angle,18.);
+   float scatter=.39+.42*angle*angle+1.57*pow(angle,18.);
    // Bloom seed is separate from haze. A bright window never changes
    // how much of the room is in shadow.
    vec2 r=px*2.4;

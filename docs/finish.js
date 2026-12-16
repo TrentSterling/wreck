@@ -99,7 +99,7 @@ const fragmentShader=`
      }
      dir=rotate60*dir;
    }
-   return min(.57,o*(highDetail?.155:.29))*(1.-smoothstep(24.,48.,z));
+   return min(.65,o*(highDetail?.178:.328))*(1.-smoothstep(24.,48.,z));
  }
  float luma(vec3 c){return sqrt(max(0.,dot(c,vec3(.24,.66,.10))));}
  vec3 rgb(vec2 delta){return texture2D(image,vUv+delta).rgb;}
@@ -128,8 +128,11 @@ const fragmentShader=`
    c=atmosphere(c,viewDepth(vUv));
    // A shallow S curve with cooler shade and a warm daylight shoulder.
    float lum=dot(c,vec3(.2126,.7152,.0722));
-   c=mix(vec3(lum),c,1.043);
-   c*=1.+(lum-.29)*(1.-lum)*.39;
+   c=mix(vec3(lum),c,1.022);
+   c*=1.+(lum-.24)*(1.-lum)*.64;
+   // Compress the high end gently so hazy clouds and light tubes retain color.
+   vec3 peak=max(c-.68,0.);
+   c=min(c,vec3(.68))+peak/(1.+peak*1.46);
    c+=vec3(.001,.002,.004)*(1.-lum)+vec3(.013,.003,-.011)*lum;
    gl_FragColor=vec4(clamp(c,0.,1.),1.);
    #include <colorspace_fragment>

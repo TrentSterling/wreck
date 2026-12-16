@@ -164,7 +164,20 @@ export class Impact{
  // One world-space footprint can bend neighbouring slats and strip the
  // facing of the return around a corner. Project independently to each face.
  stamp(p,point,g,power=1){
-  const s=this.s,rad=p.mat==='metal'?.48:p.mat==='concrete'?.35:.285
+  const s=this.s
+  let rad=p.mat==='metal'?.48:p.mat==='concrete'?.35:.285
+  // Renewed impacts on the same crater break away its shoulders. A hit
+  // elsewhere on the column still starts with a fresh, small footprint.
+  if(p.mat==='concrete'&&p.role==='frame'&&this.hits.has(p.id)){
+   const col=s.colliders[p.id]
+   const v=vec(point).sub(col.translation()).applyQuaternion(new Quaternion().copy(col.rotation()).invert())
+   let overlap=0
+   for(const h of this.hits.get(p.id)){
+    const d=Math.hypot(v.x-h[0],v.y-h[1],v.z-h[2])
+    if(d<h[4])overlap+=h[5]*Math.min(1,2*(1-d/h[4]))
+   }
+   rad+=.105*Math.min(2,overlap)
+  }
   this.imprint(p,point,power,g,rad)
   let left=6
   const nearby=g?g.ids:s.scan(point.x,point.y,point.z,rad)
@@ -268,7 +281,10 @@ export class Impact{
    this.stamp(p,pt,g);g.rb.setLinvel(vec(dir).multiplyScalar(4),true)
   }else{
    const loss=p.mat==='concrete'?52:plate?29:37
-   if(a.hp[i]<=loss){s.breakStatic(i,kick,true);s.settle(p.lot,kick);return true}
+   if(a.hp[i]<=loss){
+    s.breakStatic(i,p.mat==='concrete'&&p.role==='frame'?{...kick,drive:dir}:kick,true)
+    s.settle(p.lot,kick);return true
+   }
    this.stamp(p,pt,null)
    if((plate||p.mat==='concrete')&&this.hits.has(i)){
     this.conform(p)

@@ -13,7 +13,7 @@ export function breachRadius(p,mode='hammer'){
 // taper and RNG sequence are in the original member's axes even on recuts.
 // Only the local plug and its chipped lip are ejecta. Outside the cut we
 // retain both the original skin and old fracture faces on the solid pieces.
-export function perforate(p,hit,mode='hammer',seed=187,radius=breachRadius(p,mode)){
+export function perforate(p,hit,mode='hammer',seed=187,radius=breachRadius(p,mode),extent=radius){
  if(!(radius>0&&Number.isFinite(radius)))return []
  const size=dims(p),k=size.indexOf(Math.min(...size)),u=(k+1)%3,v=(k+2)%3
  const local=[p.w,p.h,p.d],D=size[k],R=radius
@@ -33,18 +33,20 @@ export function perforate(p,hit,mode='hammer',seed=187,radius=breachRadius(p,mod
  // Bound the cut first. A contact on a long wall can't turn a tiny chip
  // into a triangle spanning the entire facade. Leave room for metal curl.
  let block=convexSource(p)
- const metal=p.mat==='metal',span=R*(metal?2.6:1.46)
+ // Keep the outside box and all radial seams fixed when a hammer opens
+ // successive rings. This bounds recuts to the old lip's convex cells.
+ const metal=p.mat==='metal',span=extent*(metal?2.6:1.46)
  for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){
   const [inside,outside]=cut(block,a,b,span)
   if(!inside)return []
   emit(outside,1);block=inside
  }
  const mineral=p.mat==='concrete'||p.mat==='plaster',bevel=mineral||p.mat==='roof'
- const steps=metal?(R>.34?16:12):mineral&&R>.34?12:8,quarter=steps/4
+ const steps=metal?(extent>.34?16:12):mineral&&extent>.34?12:8,quarter=steps/4
  const corners=[],phase=rand()*Math.PI*2
  for(let i=0;i<steps;i++){
   const a=phase+(i+(rand()-.5)*.32)*2*Math.PI/steps
-  const r=R*(metal?(.776+rand()*.217+(i%2?.184:-.081)):(.815+rand()*.265+(i%2?.046:-.064)))
+  const r=R*(metal?(.776+rand()*.217+(i%2?.184:-.081)):mineral&&extent>.34?(.818+rand()*.216+(i%2?.112:-.106)):(.815+rand()*.265+(i%2?.046:-.064)))
   corners.push([r*Math.cos(a),r*Math.sin(a)])
  }
  // Opposite quarter boundaries must be collinear for a pair of half-space

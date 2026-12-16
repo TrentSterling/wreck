@@ -4,6 +4,12 @@
 
 A desktop browser demolition sandbox. Pry a single brick out of a wall, tear open a shutter, or pull the supports out of a building and watch the roof come down. Turn on structural X-ray to see what is still holding together.
 
+## North Quay · 5.3
+
+Start in the ferry hall at 251 Oak St. Keep the hammer aimed at the red tile column to expose the core, break the support and drop the gallery. Press **G** for the mural, ticket kiosk, glass canopy, waterfront and Foundry 5. The hall replaces one industrial lot in the 150-building map. The far shore, bridge and water are background scenery.
+
+A crater retains its original surface coordinates as it breaks into mobile fragments. Hammering a hole repeatedly widens its existing fracture. Tiled surfaces keep the glaze outside the breach and expose aggregate inside it. Detached groups use simplified collision shapes. Tiny secondary chips and dust use bounded visual pools.
+
 ## Quick start
 
 Use a mouse and keyboard. Click inside the game to capture the mouse. Press **H** for controls and graphics settings, or **Esc** to pause.
@@ -17,6 +23,7 @@ Use a mouse and keyboard. Click inside the game to capture the mouse. Press **H*
 | X, T | Structural X-ray, slow motion |
 | Q, Y | Sandbox, instant replay |
 | E | Enter or exit a vehicle |
+| U | Hide the remaining HUD while on foot with a mouse |
 | P, R | Diagnostics, rebuild the city |
 
 ## Run locally

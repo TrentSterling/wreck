@@ -11,6 +11,7 @@ function buildRow(i,j,facing){
   let kind
   if(id<3)kind='house'
   else if(i===-1&&j===-2&&facing===1&&k<=0)kind=k===0?'foundry':'gantry'
+  else if(i===-1&&j===-2&&facing===-1&&k===0)kind='pier'
   else if(downtown)kind=(i===0&&j===-1&&k===0||k===(facing===1?-1:1)&&i!==1)?'apartment':(seed%4===0?'shop':'tower')
   else if(j===-2||i===-2&&j<1)kind=['warehouse','shop','warehouse','warehouse','apartment'][((seed>>>7)+id)%5]
   else if((i===0&&j===0)||(j===1&&i===1)||i===2&&j===-1)kind=['apartment','shop','apartment','shop','ranch'][(seed>>>6)%5]
@@ -24,4 +25,4 @@ buildRow(0,0,1)
 for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)for(const facing of [1,-1]){
  if(i||j||facing!==1)buildRow(i,j,facing)
 }
-export const kindNames={foundry:'Foundry 5',gantry:'Shipyard crane',house:'Bungalow',villa:'Villa',ranch:'Ranch',tower:'High-rise',shop:'Storefront',warehouse:'Warehouse',apartment:'Apartments'}
+export const kindNames={pier:'North Quay',foundry:'Foundry 5',gantry:'Shipyard crane',house:'Bungalow',villa:'Villa',ranch:'Ranch',tower:'High-rise',shop:'Storefront',warehouse:'Warehouse',apartment:'Apartments'}

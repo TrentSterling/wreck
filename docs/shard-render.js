@@ -1,9 +1,10 @@
 // Fractured geometry is uploaded once. Only one row in a transform texture
 // changes when a fragment moves. Glass gets its own reflective, blended pass.
 import * as T from './three.module.js'
-import {scarFaces} from './scar-pieces.js'
+import {scarFaces,roughFaces} from './scar-pieces.js'
 import {fragment,damage} from './scars.js'
-import {floorShader,remainingFinish} from './materials.js'
+import {floorShader,remainingFinish,finishUniforms,glazing} from './materials.js'
+import {stoneFinish} from './stone-skin.js'
 import {isPlankFloor,boardCount} from './fracture.js'
 
 // Only fractured, previously dented members need this shader. Keep the
@@ -53,7 +54,7 @@ function makeArray(mats){
  return map
 }
 function patch(mat,poses,tiles,depth=false,glass=false,mats,scars){
- mat.customProgramCacheKey=()=>depth?'wreckDepth2':glass?'wreckGlass5':scars?'wreckCrater':'wreckSkin3'
+ mat.customProgramCacheKey=()=>depth?'wreckDepth2':glass?'wreckGlass6':scars?'wreckCrater6':'wreckSkin6'
  mat.onBeforeCompile=s=>{
   s.uniforms.wreckPose={value:poses}
   s.vertexShader=`
@@ -68,7 +69,7 @@ function patch(mat,poses,tiles,depth=false,glass=false,mats,scars){
     vec4 a2=texelFetch(wreckPose,ivec2(2,row),0);
     vec4 a3=texelFetch(wreckPose,ivec2(3,row),0);
     mat3 basis=mat3(a0.xyz,a1.xyz,a2.xyz);
-    vTile=vec3(uv,slotLayer.y${glass?' + (a0.w > 0.0 ? 64.0 : 0.0)':''});
+    vTile=vec3(uv,slotLayer.y${glass?' + (a0.w > 0.0 ? 64.0 : 0.0)':' + (a0.w > 0.0 ? 128.0 : 0.0)'});
   `).replace('#include <beginnormal_vertex>',`
     #include <beginnormal_vertex>
     objectNormal=basis*objectNormal;
@@ -82,51 +83,38 @@ function patch(mat,poses,tiles,depth=false,glass=false,mats,scars){
   `)
   // Reserve the upper layer bits for fracture edges and X-ray. The
   // reflection lobe follows the world sun as the shards tumble.
-  if(glass){
-   s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
-    if(vTile.z<64.){
-      vec3 glassEye=normalize(vViewPosition);
-      #if NUM_DIR_LIGHTS > 0
-        vec3 glassSun=directionalLights[0].direction;
-      #else
-        vec3 glassSun=mat3(viewMatrix)*vec3(-.485071,.727607,.485071);
-      #endif
-      float glassEdge=step(32.,vTile.z);
-      float grazing=1.-abs(dot(glassEye,normal));
-      float fresnel=grazing*grazing*grazing;
-      float spark=pow(max(dot(reflect(-glassEye,normal),glassSun),0.),94.);
-      outgoingLight+=vec3(.42,.72,.88)*(.35*fresnel+.54*glassEdge)+vec3(2.5,2.34,2.1)*spark;
-      diffuseColor.a=min(.98,.36+.48*fresnel+.51*glassEdge+.61*spark);
-    }
-    #include <opaque_fragment>
-   `)
-  }
   s.uniforms.wreckTiles={value:tiles}
   s.fragmentShader='uniform highp sampler2DArray wreckTiles; varying vec3 vTile;\n'+s.fragmentShader
   if(glass){
-   s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','diffuseColor.rgb*=texture(wreckTiles,vec3(vTile.xy,mod(vTile.z,32.))).rrr;')
+   s.fragmentShader=s.fragmentShader.replace('#include <envmap_fragment>','if(vTile.z<64.){\n'+glazing('0.', '0.', 'step(32.,vTile.z)')+'\n}')
+    .replace('#include <map_fragment>','diffuseColor.rgb*=texture(wreckTiles,vec3(vTile.xy,mod(vTile.z,32.))).rrr;')
    return
   }
+  finishUniforms(s,mats)
   s.uniforms.plankMap={value:mats.wood.map}
   s.uniforms.weatherAtlas={value:mats.wood.weatherMap}
   s.vertexShader='attribute vec3 oldUV; varying vec3 vOld;\n'+s.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\n vOld=oldUV/512.;')
   s.fragmentShader='varying vec3 vOld;\n'+remainingFinish(mats)+floorShader+s.fragmentShader.replace('#include <color_fragment>',`
     #include <color_fragment>
     float kind=floor(vTile.z+.5);
-    if(kind==64.)diffuseColor.rgb=plankFinish(diffuseColor.rgb,vTile.xy);
-    else{
+    if(kind==80.)diffuseColor.rgb=aggregateFinish(vTile.xy,1.)*diffuseColor.rgb;
+    else if(kind==64.)diffuseColor.rgb=plankFinish(diffuseColor.rgb,vTile.xy);
+    else if(kind<128.){
+     vec3 originalTint=diffuseColor.rgb;
      float texel=texture(wreckTiles,vec3(vTile.xy,mod(kind,32.))).r;
      diffuseColor.rgb*=texel;
-     if(kind<16.)diffuseColor.rgb=oldSurface(diffuseColor.rgb,kind,texel,vOld);
+     if(kind<16.)diffuseColor.rgb=oldSurface(diffuseColor.rgb,kind,texel,vOld,vTile.xy,originalTint);
+     if(kind==${Object.keys(mats).indexOf('concrete')}.)chipHeight=relief+.0031*texel;
     }
   `)
+  stoneFinish(s)
   if(scars){
    s.uniforms.scars={value:scars}
    s.vertexShader='attribute vec3 rest; varying vec3 vRest; flat varying int scarRow;\n'+s.vertexShader
     .replace('int row=int(slotLayer.x);','int row=int(slotLayer.x); vRest=rest; scarRow=slotLayer.y>=96. ? -1 : row;')
     .replace('if(a0.w>0.)vColor.rgb','if(a0.w>0.)scarRow=-1; if(a0.w>0.)vColor.rgb')
    s.fragmentShader=scarGLSL+s.fragmentShader.replace('#include <alphamap_fragment>',
-    'if(scarRow>=0){ vec2 meta=texelFetch(scars,ivec2(0,scarRow),0).xy; int scarCount=int(meta.x); float ductile=meta.y;\n'+scarShade+'\n}\n#include <alphamap_fragment>')
+    'if(scarRow>=0){ vec2 meta=texelFetch(scars,ivec2(0,scarRow),0).xy; int scarCount=int(meta.x); float ductile=meta.y; float originalHeight=chipHeight;\n'+scarShade+'\n glazeLevel*=1.-spall;chipHeight-=originalHeight*spall;\n}\n#include <alphamap_fragment>')
   }
  }
 }
@@ -180,8 +168,10 @@ export function shardRenderer(scene,mats){
  // lets the entire effect page disappear when its last particle settles.
  const current=Array(8).fill(null)
  function add(p){
-  const clear=p.mat==='glass',scarred=!clear&&!!p.scars?.length,boards=isPlankFloor(p)?boardCount(p):0
-  const faces=scarred?scarFaces(p):p.faces,count=faces.reduce((s,f)=>s+Math.max(0,f.xyz.length-6),0)
+  const marks=p.lips?.length?[...(p.scars||[]),...p.lips].slice(-6):p.scars
+  const clear=p.mat==='glass',scarred=!clear&&!!marks?.length,boards=isPlankFloor(p)?boardCount(p):0
+  const source=roughFaces(p)
+  const faces=p.scars?.length?scarFaces(p,source):source,count=faces.reduce((s,f)=>s+Math.max(0,f.xyz.length-6),0)
   const key=(p.transient?2:0)+(clear?1:0)+(scarred?4:0)
   let batch=current[key]
   if(!batch||batch.count>=slots||batch.used+count>batch.capacity){
@@ -195,8 +185,8 @@ export function shardRenderer(scene,mats){
   const variant=mulberry(Math.imul(p.id,275327))
   if(scarred){
    const a=batch.scars.image.data,at=slot*52
-   a[at]=p.scars.length;a[at+1]=p.mat==='metal'?1:0
-   p.scars.forEach(([x,y,z,k,r,power],i)=>{
+   a[at]=marks.length;a[at+1]=p.mat==='metal'?1:p.mat==='concrete'?-1:0
+   marks.forEach(([x,y,z,k,r,power],i)=>{
     const o=at+4+i*8
     a[o]=x;a[o+1]=y;a[o+2]=z;a[o+3]=r;a[o+4+k]=power
    })
@@ -218,13 +208,15 @@ export function shardRenderer(scene,mats){
    let u=axis===0?2:0,v=axis===1?2:1
    if(((mat==='wood'||mat==='metal'||mat==='paint')&&dims[v]>dims[u])||(mat==='roof'&&axis===1))[u,v]=[v,u]
    const end=cut&&mat==='wood'&&dims[axis]>dims[u]
+   const crushed=cut&&!steel&&p.mat==='concrete'
    const rough=(cut&&mat==='concrete')||mat==='brick'
    const floor=boards&&axis===1&&!cut
-   const layer=floor?64:steel?96+layers.indexOf(mat):end?layers.length:rough?layers.length+1:layers.indexOf(mat)
+   const layer=crushed?80:floor?64:steel?96+layers.indexOf(mat):end?layers.length:rough?layers.length+1:layers.indexOf(mat)
    tint.set(p.color)
    if(steel)tint.set(steelTip?0xe2aa7a:0x884127)
+   else if(crushed)tint.set(0xccc6c1).multiplyScalar(.85+.23*variant)
    else if(cut)tint.lerp(dust.set(raw[p.mat]||0xf4d5ab),clear?.96:.78).multiplyScalar(.89+variant*.2)
-   const us=end?3.4:rough?2.6:repeat.x*(cut?2.8:1),vs=end?3.4:rough?2.6:repeat.y*(cut?2.1:1)
+   const us=crushed?1:end?3.4:rough?2.6:repeat.x*(cut?2.8:1),vs=crushed?1:end?3.4:rough?2.6:repeat.y*(cut?2.1:1)
    // Convex faces are triangle fans, with flat normals across the whole face.
    for(let j=3;j<xyz.length-3;j+=3)for(let k=0;k<3;k++){
     const src=k===0?0:j+3*(k-1),dst=batch.used++
@@ -245,9 +237,9 @@ export function shardRenderer(scene,mats){
      const b=axis===1?(home.z+rest[src+2]+off[2])*.307+home.y*.173:h*.307
      batch.oldUV.setXYZ(dst,Math.round(512*a),Math.round(512*b),Math.round(512*h))
     }
-    const shade=cut?.72+.44*mulberry(Math.imul(src+17*p.id,85297)):1
+    const shade=cut&&!crushed?.72+.44*mulberry(Math.imul(src+17*p.id,85297)):1
     batch.color.setXYZ(dst,Math.min(1,tint.r*shade),Math.min(1,tint.g*shade),Math.min(1,tint.b*shade))
-    batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel?32:0))
+    batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel&&!crushed?32:0))
    }
   }
   return {batch,slot,visible:false}

@@ -9,6 +9,17 @@ const [lo,hi]=plan.lots[site.id],members=plan.nodes.slice(lo,hi),graph=new Struc
 assert(members.length<1400)
 assert(graph.dist.subarray(lo,hi).every(d=>d>0))
 assert.equal(graph.detach(site.id).length,0)
+// A bay still has a path to its neighbour if it loses one pier. Pulling
+// all four must also release the overhang's boards, flashing and lights.
+const piers=members.filter(p=>p.mat==='concrete'&&p.h>5&&p.z>site.z+4)
+const canopy=members.filter(p=>p.z>site.z+4.6&&p.y>3&&p.y<4)
+assert.equal(piers.length,4)
+assert(canopy.filter(p=>p.mat==='wood').length>=36)
+assert(canopy.some(p=>p.mat==='paint'))
+for(const p of piers){graph.isolate(p.id);graph.gone[p.id]=1}
+graph.detach(site.id)
+for(const p of canopy)assert(graph.gone[p.id],'orphaned canopy member '+p.id)
+assert(members.some(p=>p.y>7&&!graph.gone[p.id]),'rest of the roof still has support')
 for(const p of members){
  assert(p.x-p.w/2>=site.x-6.81&&p.x+p.w/2<=site.x+6.81)
  assert(p.z-p.d/2>=site.z-7.01&&p.z+p.d/2<=site.z+7.01)
@@ -22,6 +33,13 @@ for(const p of members){
  shapes.set(c.handle,p)
 }
 w.step()
+for(const z of [-1.1,2.5]){
+ const hit=sign=>w.castRay(new R.Ray({x:site.x+6.25-sign*1.9,y:1.62,z:site.z+z},{x:sign,y:0,z:0}),2.2,true)
+ const inner=shapes.get(hit(1).collider.handle)
+ assert.equal(inner.mat,'concrete')
+ assert.equal(inner.role,'skin')
+ assert.equal(shapes.get(hit(-1).collider.handle),inner,'wall must be accessible from both sides')
+}
 for(const [x,y,m] of [[-4.2,1.65,'metal'],[2.15,1.65,'concrete'],[4.2,.66,'brick'],[4.2,1.77,'glass'],[-5.32,.49,'wood'],[0,1.65,'brick']]){
  const origin={x:x+site.x,y,z:site.z+12}
  const hit=w.castRay(new R.Ray(origin,{x:0,y:0,z:-1}),30,true)

@@ -12,7 +12,7 @@ const presets={
 const rate=24000
 export function impactSound(ctx,destination,camera,rand){
  const cache={},deadlines={}
- const right=camera.position.clone(),offset=right.clone()
+ const right=camera.position.clone(),offset=right.clone(),forward=right.clone()
  function render(key,variant){
   const glass=key==='glass',steel=key==='metal',timber=key==='wood'
   const length=steel?1.61:glass?1.43:timber?.95:1.16
@@ -44,6 +44,18 @@ export function impactSound(ctx,destination,camera,rand){
   const modes=presets[key],bend=variant?.88:1.04
   for(const [hz,tau,g] of modes)mode(0,hz*bend,tau,g,rand(-.09,.09))
   grit(1,.024,1.05,0,.58)
+  // Compression arrives before the material opens up. Dense masonry gives
+  // a low double knock, timber a rip, and glazing a short high crack.
+  if(key==='concrete'||key==='brick'){
+   mode(173,72*bend,.084,.63,0)
+   mode(611,119*bend,.052,.34,-.04)
+   grit(291,.087,.9,.06,.26)
+  }else if(timber){
+   for(let i=0;i<6;i++)grit(70+i*i*41,.019,.89-i*.11,rand(-.41,.41),.17)
+  }else if(glass){
+   grit(4,.053,1.28,.03,.29)
+   mode(12,718*bend,.019,.51,0)
+  }
   // Wood breaks in close pairs. Stone loses speed in short, accelerating
   // bounce sequences. Glass scatters into much higher ringing partials.
   const hits=glass?44:steel?8:timber?27:38
@@ -94,29 +106,40 @@ export function impactSound(ctx,destination,camera,rand){
   }
   idle(warm)
  }
- let next=0,voices=0,serial=0
+ let next=0,nextFront=0,voices=0,serial=0
  function strike(pos,mat,power,front=false){
   const key=mat==='paint'||mat==='siding'?'wood':mat==='plaster'?'concrete':mat
-  if(!presets[key]||power<.15||voices>=18)return
+  // Keep two voices free for the player's strikes during a collapse.
+  if(!presets[key]||power<.15||voices>=(front?18:16))return
   const now=ctx.currentTime
-  if(now<(deadlines[key]||0)||(!front&&now<next))return
+  if(front?now<nextFront:now<(deadlines[key]||0)||now<next)return
   offset.subVectors(pos,camera.position)
   const range=offset.length()
   if(range>85)return
-  deadlines[key]=now+(front?.049:.093);next=now+.041
+  if(front)nextFront=now+.042
+  deadlines[key]=now+.093;next=now+.041
   const variant=serial++%2,id=key+variant
   const sample=cache[id]??=render(key,variant)
   const source=ctx.createBufferSource(),gain=ctx.createGain(),pan=ctx.createStereoPanner?.()
-  source.buffer=sample;source.playbackRate.value=rand(.85,1.16)
-  gain.gain.value=(front?.81:.47)*Math.min(1.1,.21+power*.79)/(1+range*.057)
-  source.connect(gain)
+  source.buffer=sample;source.playbackRate.value=rand(.9,1.14)*(front?1:1.06-.16*power)
+  gain.gain.value=(front?.9:.46)*Math.min(1.1,.21+power*.79)/(1+range*.057)
+  offset.normalize()
+  forward.set(0,0,-1).applyQuaternion(camera.quaternion)
+  const behind=Math.max(0,-offset.dot(forward))
+  const cutoff=14500/(1+.039*range+2.3*behind)
+  let lowpass
+  if(cutoff<11000){
+   lowpass=ctx.createBiquadFilter();lowpass.type='lowpass'
+   lowpass.frequency.value=cutoff;lowpass.Q.value=.01
+   source.connect(lowpass).connect(gain)
+  }else source.connect(gain)
   if(pan){
    right.set(1,0,0).applyQuaternion(camera.quaternion)
-   pan.pan.value=.81*offset.normalize().dot(right)
+   pan.pan.value=.91*offset.dot(right)
    gain.connect(pan).connect(destination)
   }else gain.connect(destination)
   voices++
-  source.onended=()=>{voices--;source.disconnect?.();gain.disconnect?.();pan?.disconnect?.()}
+  source.onended=()=>{voices--;source.disconnect?.();lowpass?.disconnect();gain.disconnect?.();pan?.disconnect?.()}
   source.start(ctx.currentTime+Math.max(0,range-3)*.0029)
  }
  return strike

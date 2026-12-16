@@ -4,6 +4,16 @@ const noise=(x,y,z)=>{
  const v=Math.sin(x*131.27+y*318.15+z*291.78)*4817.07
  return v-Math.floor(v)
 }
+// A sharp, continuous stone field. Re-tessellating a crater for a collider,
+// a second hit or a split no longer rolls a fresh random depth per vertex.
+const ridge=x=>4*Math.abs(x-Math.floor(x)-.5)-1
+function concreteGrain(x,y,z){
+ const seam=ridge(3.39*x+4.17*y-1.63*z+.43)
+ const flank=ridge(5.31*z-3.07*x+1.61*y+.69)
+ const flint=ridge(8.16*x-3.23*y+9.29*z+.15*seam)
+ const grit=ridge(4.38*x+9.67*y-4.93*z+.17*flank)
+ return clamp(.26*seam+.25*flank+.21*flint+.17*grit,-.5,.5)
+}
 // Both intact and fractured surfaces use this function in original member
 // coordinates. Never measure a hit relative to a chip's new bounding box.
 export function dentPoint(xyz,dims,mat,hits){
@@ -22,7 +32,8 @@ export function dentPoint(xyz,dims,mat,hits){
    const q=clamp(t+pleat*.077*Math.sin(Math.PI*t),0,1)
    amount=.38*Math.pow(1-q*q,3.4)-.058*Math.exp(-Math.pow((q-.77)*8.4,2))
   }else{
-   const drop=clamp(1-t*1.47+(noise(...xyz)-.5)*.34,0,1)
+   const grain=mat==='concrete'?concreteGrain(...xyz):noise(...xyz)-.5
+   const drop=clamp(1-t*1.47+grain*.34,0,1)
    amount=(stone?.38:.18)*Math.pow(drop,.68)
   }
   let depth=r*power*amount

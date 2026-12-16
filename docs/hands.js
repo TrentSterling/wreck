@@ -211,7 +211,9 @@ export function makeHands(){
   const tools=[hammer,launcher,grabber,fist];
   scene.add(...tools);
   let last=-1,swap=0,phase=0,speed=0;
-  function update(tool,dt,walking,recoil,holding,aspect,time){
+  const inverseView=new T.Quaternion(),lastView=new T.Quaternion(),turn=new T.Quaternion();
+  let dragX=0,dragY=0,tracking=false;
+  function update(tool,dt,walking,recoil,holding,aspect,time,view){
     if(tool>3)tool=2;
     if(last!==tool){swap=last<0?0:1;last=tool;tools.forEach((item,i)=>item.visible=i===tool)}
     if(camera.aspect!==aspect){camera.aspect=aspect;camera.fov=54+Math.max(0,1.15-aspect)*19;camera.updateProjectionMatrix()}
@@ -219,8 +221,29 @@ export function makeHands(){
     speed+=(walking-speed)*Math.min(1,dt*10);phase+=dt*speed*10;
     const bob=Math.sin(phase)*speed*.012,sway=Math.sin(time*1.85)*.003+Math.cos(phase*2)*speed*.009;
     const obj=tools[tool],k=Math.max(.55,Math.min(1.06,aspect/1.58));
+    if(tool===0&&view){
+      // Keep the key aligned with the world's sun while retaining a small
+      // camera-space fill. Turning the view sweeps highlights along the steel.
+      inverseView.copy(view).invert();
+      light.position.set(-17,33,-51).normalize().applyQuaternion(inverseView);
+      light.position.y+=.36;
+      light.intensity=2.06;rim.intensity=1.39;
+      // Follow mouse look with a short, bounded delay. Camera cuts and swaps
+      // reseed the spring. The contact pose always remains on the reticle.
+      if(tracking&&dt<.12&&Math.abs(view.dot(lastView))>.82){
+        turn.multiplyQuaternions(inverseView,lastView);
+        const sign=turn.w<0?-1:1,decay=Math.exp(-dt*15);
+        dragX=T.MathUtils.clamp(dragX*decay-turn.y*sign*.43,-.045,.045);
+        dragY=T.MathUtils.clamp(dragY*decay+turn.x*sign*.35,-.032,.032);
+      }else dragX=dragY=0;
+      lastView.copy(view);
+      tracking=true;
+    }else if(tracking){
+      light.position.set(-4,6,2);light.intensity=2.15;rim.intensity=2.25;
+      tracking=false;dragX=dragY=0;
+    }
     if(tool===0){
-      obj.userData.pose(recoil,aspect,bob,sway,swap)
+      obj.userData.pose(recoil,aspect,bob+dragX,sway+dragY,swap)
     }else if(tool===3){
       // Quick extension along the sight line, then ease back to guard.
       const reach=Math.min(1,recoil*1.28),punch=reach*reach*(3-2*reach),twist=Math.sin(PI*reach);

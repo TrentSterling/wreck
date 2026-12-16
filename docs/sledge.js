@@ -3,12 +3,13 @@ import * as T from './three.module.js'
 // Motion is driven by the same clock as the worker's contact. Positions are
 // in camera space. Each hand stays on the shaft while the forward grip slides.
 export const HAMMER_CYCLE=.60, HAMMER_CONTACT=.225
+const contact=HAMMER_CONTACT/HAMMER_CYCLE
 const V=T.Vector3, PI=Math.PI, TAU=PI*2
 const v=(...p)=>new V(...p)
 const up=v(0,1,0),out=v(0,0,1)
 
 function finish(kind){
- const n=256,p=new Uint8ClampedArray(n*n*4)
+ const n=256,p=new Uint8ClampedArray(n*n*4),finishMap=kind==='steel'?new Uint8ClampedArray(p.length):null
  let seed=1127
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
  const source=Float32Array.from({length:n*n},rand)
@@ -20,29 +21,42 @@ function finish(kind){
  }
  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
   const u=(i+.5)/n,w=(j+.5)/n,cloud=noise(u,w,7,9),dot=rand()-.5
+  const k=(j*n+i)*4
   let R,G,B
   if(kind==='hickory'){
-   const x=u+.018*Math.sin(TAU*w)+.006*Math.sin(2*TAU*w)+.009*cloud
-   const grain=noise(x,w,99,4),late=Math.pow(.5+.5*Math.sin(TAU*(x*26+.55*noise(x,w,7,4))),5)
-   R=188+51*grain+20*cloud+dot*17-42*late-(grain<.15?35:0)
+   const x=u+.009*Math.sin(TAU*w)+.009*Math.sin(3*TAU*w)+.023*cloud
+   const grain=noise(x,w,77,6),late=Math.pow(.5+.5*Math.sin(TAU*(x*26+.55*noise(x,w,7,4))),5)
+   R=169+63*grain+42*cloud+dot*18-29*late-(grain<.19?30:0)
    G=R*(.85+.135*grain);B=R*(.73+.23*grain)
   }else if(kind==='steel'){
-   const pits=noise(u,w,81,58),scuff=noise(u+.06*w,w,201,4)
-   R=170+cloud*44+dot*26+pits*34-(pits<.16?56:0)+(scuff>.87?56:0)
-   G=R*(cloud<.27?.79:1);B=R*(cloud<.27?.65:1)
+   const pits=noise(u,w,81,58),scuff=noise(u+.32*w+.003*cloud,w,197,5)
+   R=115+cloud*74+dot*33+pits*61+54*scuff-(pits<.16?56:0)+(scuff>.84?66:0)
+   G=R*(.85+.15*Math.min(1,cloud*3));B=R*(.7+.3*Math.min(1,cloud*3))
+   finishMap[k]=102+66*pits+dot*16-(scuff>.84?43:0)
+   finishMap[k+1]=157+61*cloud+36*pits-48*scuff
+   finishMap[k+3]=255
   }else{
    const grain=noise(u,w,81,78),line=noise(u+.07*cloud,w,16,21)
-   R=162+40*line+38*cloud+30*grain+dot*33-(line<.146?46:0)-(grain<.14?22:0)
+   R=137+40*line+42*cloud+38*grain+dot*42+16*Math.sin(i*2.4+j*1.5)-(line<.146?46:0)-(grain<.14?22:0)
    G=R*(.9+.16*grain);B=R*(.79+.23*grain)
   }
-  const k=(j*n+i)*4
   p[k]=R;p[k+1]=G;p[k+2]=B;p[k+3]=255
  }
- const map=new T.DataTexture(new Uint8Array(p.buffer),n,n)
- map.wrapS=map.wrapT=T.RepeatWrapping;map.colorSpace=T.SRGBColorSpace
- map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
- map.generateMipmaps=true;map.anisotropy=2;map.needsUpdate=true
- return new T.MeshStandardMaterial({vertexColors:true,map,roughness:kind==='steel'?.5:.82,metalness:kind==='steel'?.48:0})
+ function tiled(data){
+  const tex=new T.DataTexture(new Uint8Array(data.buffer),n,n)
+  tex.wrapS=tex.wrapT=T.RepeatWrapping
+  tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter
+  tex.generateMipmaps=true;tex.anisotropy=2;tex.needsUpdate=true
+  return tex
+ }
+ const map=tiled(p),steel=finishMap&&tiled(finishMap)
+ map.colorSpace=T.SRGBColorSpace
+ // The worn, polished patches and oxidized areas respond differently when
+ // the player's view turns relative to the key light.
+ return new T.MeshStandardMaterial({
+  vertexColors:true,map,roughnessMap:steel,bumpMap:steel,bumpScale:.00028,
+  roughness:steel?.84:kind==='leather'?.7:.62,metalness:steel?.18:0
+ })
 }
 
 // All panels, gouges, welt strips and seams for a moving part are baked
@@ -65,7 +79,7 @@ function part(material,fn){
  }
  function strap(c,x,y,z,w,h,d,rx=0,ry=0,rz=0){
   const g=new T.BoxGeometry(w,h,d)
-  g.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x,y,z)
+  g.rotateZ(rz).rotateY(ry).rotateX(rx).translate(x,y,z)
   push(g,c)
  }
  function pipe(c,a,b,r,R=r,n=8){
@@ -79,33 +93,39 @@ function part(material,fn){
   push(new T.TubeGeometry(arc,n,r,s),c)
   if(r>.004)for(const [x,y,z] of [path[0],path.at(-1)])oval(c,x,y,z,r*2,r*2,r*2)
  }
- // Profiles run along the local Y axis. Distinct normals on each flat of
- // the forged head, continuous normals through the turned wooden shaft.
- function profile(rows,segs,axis='y',facets=false){
+ // Continuous radial normals on turned handles, collars and sleeves.
+ function profile(rows,segs,axis='y'){
   const pos=(i,j)=>{
-   const [h,a,b]=rows[i],t=(j+(facets?.5:0))*TAU/segs
+   const [h,a,b]=rows[i],t=j*TAU/segs
    const x=a*Math.cos(t),z=b*Math.sin(t)
-   return axis==='x'?v(h,-x,z):axis==='z'?v(x,-z,h):v(x,h,z)
+   return axis==='z'?v(x,-z,h):v(x,h,z)
   }
-  const col=new T.Color(),cross=new V(),n=new V()
+  const col=new T.Color(),n=new V()
   for(let i=0;i<rows.length-1;i++)for(let j=0;j<segs;j++){
    const corners=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]],base=xyz.length/3
-   const a=pos(i,j),b=pos(i+1,j)
-   cross.crossVectors(b.sub(a),pos(i+1,j+1).sub(a)).normalize()
    for(const [k,l] of corners){
     const p=pos(k,l)
-    if(facets)n.copy(cross)
-    else n.crossVectors(pos(i+1,l).sub(pos(i,l)),pos(k,l+1).sub(pos(k,l-1))).normalize()
+    n.crossVectors(pos(i+1,l).sub(pos(i,l)),pos(k,l+1).sub(pos(k,l-1))).normalize()
     xyz.push(p.x,p.y,p.z);norm.push(n.x,n.y,n.z)
-    uv.push(l/segs,rows[k][0]*(facets?3.5:1.42))
+    uv.push(l/segs,rows[k][0]*1.42)
     col.set(rows[i][3])
-    if(!facets&&rows[k][4])col.multiplyScalar(rows[k][4])
+    if(rows[k][4])col.multiplyScalar(rows[k][4])
     rgb.push(col.r,col.g,col.b)
    }
    idx.push(base,base+1,base+2,base,base+2,base+3)
   }
  }
- fn({push,oval,strap,pipe,bend,profile})
+ function panel(points,color){
+  const base=xyz.length/3
+  const n=points[1].clone().sub(points[0]).cross(points[2].clone().sub(points[0])).normalize()
+  const c=new T.Color(color)
+  for(const p of points){
+   xyz.push(p.x,p.y,p.z);norm.push(n.x,n.y,n.z);rgb.push(c.r,c.g,c.b)
+   uv.push(p.x*4.5+p.z*2,p.y*5.4-p.z*5.1)
+  }
+  for(let k=1;k<points.length-1;k++)idx.push(base,base+k,base+k+1)
+ }
+ fn({push,oval,strap,pipe,bend,profile,panel})
  const geo=new T.BufferGeometry()
  for(const [k,a,d] of [['position',xyz,3],['normal',norm,3],['uv',uv,2],['color',rgb,3]])geo.setAttribute(k,new T.Float32BufferAttribute(a,d))
  geo.setIndex(idx)
@@ -114,166 +134,180 @@ function part(material,fn){
 
 function mallet(steel,wood){
  const group=new T.Group()
- const ash=0xdf9e5e,ink=0x363332
- group.add(part(wood,({profile,strap,push})=>{
-  push(new T.CircleGeometry(1,18).rotateX(PI*.5).scale(.019,1,.025).translate(0,-.873,0),ink)
+ const ash=0xf2a758,ink=0x241e1a
+ group.add(part(wood,({profile,push})=>{
+  push(new T.CircleGeometry(1,20).rotateX(PI*.5).scale(.028,1,.036).translate(0,-1.143,0),ink)
+  // Turned oval hickory handle. Grain runs continuously past both grips.
   profile([
-   [-.873,.019,.025,ink],[-.87,.026,.029,ink],[-.855,.027,.03,0x7c4521],
-   [-.85,.026,.029,ash],[-.805,.022,.025,ash,.92],[-.68,.02,.023,ash,.57],
-   [-.48,.022,.025,ash,.92],[-.415,.022,.025,ash,.93],[-.33,.022,.026,ash,.75],
-   [-.235,.021,.025,ash],[-.165,.023,.027,ash],[-.086,.026,.029,ash,.85],
-   [.057,.027,.033,0xbd7e41],[.067,.025,.031,0xae7239]
-  ],18)
-  // Metal-backed leather overstrike guard.
-  profile([[-.162,.022,.027,0x38221b],[-.157,.027,.031,0x67391f],
-   [-.149,.029,.032,0x321d15],[-.143,.029,.032,0x784329],
-   [-.087,.034,.036,0x4a2918],[-.083,.035,.037,0x261d18],
-   [-.068,.037,.039,0x362317]],18)
-  for(const y of [-.135,-.127,-.119,-.111,-.103,-.095]){
-   const r=.032+(y+.135)*.08
-   strap(0xe9c48e,0,y,r,.002,.005,.002)
-  }
-  for(const y of [-.213,-.204,-.184])profile([[y,.023,.0275,ink],[y+.004,.023,.0275,ink]],18)
-  profile([[-.197,.023,.0275,0xdda437],[-.187,.023,.0275,0xdda437]],18)
+   [-1.143,.028,.036,ink],[-1.138,.033,.039,ink],[-1.119,.034,.039,0x673115],
+   [-1.114,.033,.038,ash],[-1.08,.03,.033,ash,.76],[-.81,.026,.031,ash,.81],
+   [-.63,.027,.032,ash],[-.57,.028,.032,ash,.65],[-.51,.028,.033,ash,.37],
+   [-.43,.028,.033,ash,.6],[-.364,.028,.033,ash,.84],[-.32,.028,.033,ash],
+   [-.238,.029,.034,ash],[-.182,.029,.034,ash,.8],[-.157,.03,.034,ash,.48],
+   [-.1,.029,.033,ink]
+  ],24)
  }))
- group.add(part(steel,({profile,pipe,strap,push})=>{
-  const face=0xb4b2aa,edge=0x969493,oxide=0x35343a,black=0x27282b
-  const end=[
-   [0,.076,.073,oxide],[.047,.076,.073,0x545250],[.052,.075,.071,black],
-   [.084,.067,.064,0x3b3936],[.094,.066,.063,oxide],[.108,.068,.065,0x232327],
-   [.139,.078,.074,0x484749],[.146,.079,.075,0x343336],[.158,.079,.075,edge],
-   [.171,.078,.074,0x68686b],[.18,.069,.066,face],[.182,.063,.061,face]
+ group.add(part(steel,({profile,pipe,strap,panel})=>{
+  const oxide=0x242328,black=0x16151a,edge=0x88817b,face=0xaeada8,gold=0xffae36
+  // Oversize forged billet. Broad flat cheeks with narrow battered arrises,
+  // polished lips and a slight crown on each of the two striking surfaces.
+  const half=[
+   [0,.071,.077,.017,oxide],[.067,.071,.077,.017,0x29272a],
+   [.11,.070,.075,.017,0x25252a],[.145,.071,.076,.017,0x302e32],
+   [.154,.071,.076,.017,0x383637],[.16,.070,.075,.017,0x5c5858],
+   [.17,.062,.067,.012,0x817c75],[.173,.058,.063,.012,face]
   ]
-  const left=end.slice(1).reverse().map(([x,a,b,c],i)=>[-x,a,b,end[end.length-i-2][3]])
-  profile([...left,...end],8,'x',true)
-  // Recessed octagonal eye with end grain and two driven wedges.
-  pipe(black,[0,.063,0],[0,.072,0],.048,.043,8)
-  pipe(edge,[0,.072,0],[0,.074,0],.043,.041,8)
-  pipe(0xb78b5e,[0,.074,0],[0,.075,0],.037,.036,10)
-  // Plate sits flush on the camera-facing bevel. Explicitly rotate the
-  // hardware around the head, so no decals float off the cheek at grazing angles.
-  function mark(color,x,y,z,w,h,d,turn=0,lean=0){
-   const pitch=Math.atan(.073/.076),cs=Math.cos(pitch),sn=Math.sin(pitch)
-   const g=new T.BoxGeometry(w,h,d)
-   g.rotateZ(turn).rotateY(lean).rotateX(pitch)
-   push(g.translate(x,cs*y-sn*z,sn*y+cs*z),color)
+  const left=half.slice(1).reverse().map(([x,a,b,r],i)=>[-x,a,b,r,half[half.length-i-2][4]])
+  const rows=[...left,...half]
+  function corner([x,a,b,r],j){
+   const y=[-a+r,-a,-a,-a+r,a-r,a,a,a-r]
+   const z=[b,b-r,-b+r,-b,-b,-b+r,b-r,b]
+   return v(x,y[j&7],z[j&7])
+  }
+  for(let i=1;i<rows.length;i++){
+   const a=rows[i-1],b=rows[i]
+   for(let j=0;j<8;j++){
+    const color=j%2===0&&Math.abs(a[0]+b[0])<.31?0x5c544d:a[4]
+    panel([corner(a,j+1),corner(b,j+1),corner(b,j),corner(a,j)],color)
+   }
   }
   for(const sign of [-1,1]){
-   pipe(face,[sign*.18,0,0],[sign*.183,0,0],.068,.064,8)
-   // Abraded strike faces and worn polished corners.
-   for(let i=0;i<14;i++){
-    const a=Math.sin(i*2.443),b=Math.cos(i*2.443),r=(i%5)*.009
-    strap(i%3===0?0x69665c:0xd2caba,sign*.1834,a*r,b*r,.001,.002,.008+.015*((i*7)%9)/9,.4+.05*i)
-   }
-   strap(0x484440,0,.075,sign*.009,.06,.002,.004,0,.13)
-   // Old ochre enamel stripes and burnishing on the two outer arrises.
-   for(let i=0;i<3;i++)mark(0xe1a642,sign*(.116+i*.0095),.001,.065+(i*.0027),.005,.032,.002,-.24,-sign*.283)
-   for(let i=0;i<11;i++){
-    const u=Math.sin(i*24.113)*.017
-    mark((i%4===0?0xa29888:0x6a6663),sign*(.021+u),i%2?.026:-.026,.069,.004+.005*(i%3),.0008,.001,.085*(i%4-2))
+   const row=sign<0?rows[0]:rows.at(-1)
+   panel(Array.from({length:8},(_,i)=>corner(row,i*sign)),face)
+   for(let i=0;i<28;i++){
+    const a=i*2.399,r=.056*Math.sqrt((i+.5)/28)
+    strap(i%3===0?0x69665c:0xd2caba,sign*.1731,Math.sin(a)*r,Math.cos(a)*r,.00045,.0006+.0005*(i%3),.003+.009*((i*7)%9)/9,.4+.05*i)
    }
   }
-  // Small maker's stamp in the broad flat cheek.
-  const dark=0x14161b,light=0xd6c9a9
-  mark(dark,0,.001,.069,.081,.041,.002)
-  for(let i=0;i<3;i++)mark(0xf7b340,-.03+i*.007,0,.0704,.003,.022,.001,-.32)
-  const letters=[['111','101','111','101','111'],['100','100','100','100','111'],['110','101','110','101','110']]
-  letters.forEach((rows,k)=>rows.forEach((row,j)=>[...row].forEach((bit,i)=>{
-   if(bit==='1')mark(light,-.005+k*.015+i*.0037,.009-j*.0046,.0705,.0038,.0047,.001)
-  })))
-  for(const [x,y] of [[-.04,-.019],[-.026,.021],[.005,-.019],[.035,.019],[.027,-.019]])
-   mark(0x666259,x,y,.0706,.006,.002,.001,.4)
+  // Bright spots along the exposed bevel and worn enamel around the edge.
+  for(let i=0;i<44;i++){
+   const x=.14*Math.sin(i*27.331),a=Math.abs(x)
+   const roll=1-Math.max(0,Math.abs(a-.11)/.04)
+   const z=.0685+.0027*Math.cos(i*5.83)-.002*roll
+   strap(i%3===1?0x433431:0xb4a99b,x,z-.1313+.003*roll,z,.0006+.00045*(i%3),.004+.001*(i%8),.0006,PI/4,0,.55*Math.cos(i*1.2))
+  }
+  // Metal ferrule and recessed eye.
+  profile([[-.18,.029,.034,black],[-.178,.032,.037,edge],[-.174,.033,.038,black],
+   [-.169,.033,.038,gold],[-.163,.034,.039,black],[-.16,.034,.039,0x555057],
+   [-.153,.034,.039,0x3c3b41],[-.115,.038,.043,0x646064],[-.11,.038,.043,oxide],
+   [-.106,.038,.043,0x424047],[-.089,.04,.046,0x282932],[-.078,.046,.05,black],
+   [-.067,.048,.053,black]],24)
+  pipe(black,[0,.07,0],[0,.073,0],.046,.042,12)
+  pipe(edge,[0,.073,0],[0,.074,0],.042,.04,12)
+  pipe(0xbb7c45,[0,.074,0],[0,.075,0],.037,.036,14)
+  for(const sign of [-1,1])strap(0x514539,0,.075,sign*.009,.06,.002,.004,0,.13)
+  // Embossed capacity plate. Baked lettering stays sharp at glancing angles.
+  strap(black,0,0,.0772,.132,.081,.002)
+  strap(gold,0,0,.0784,.126,.075,.001)
+  for(const xx of [-.056,.056]){
+   pipe(black,[xx,0,.0787],[xx,0,.0795],.005,.004,10)
+   pipe(edge,[xx,0,.0795],[xx,0,.0802],.003,.0027,8)
+  }
+  const letters=[[2,6,2,2,7],[7,5,5,5,7],[4,4,4,4,7],[6,5,6,5,6]]
+  letters.forEach((rows,k)=>rows.forEach((row,j)=>{
+   for(let i=0;i<3;i++)if((row>>(2-i))&1){
+    const x=(k-1.5)*.024+(i-1)*.006+(k<2?-.002:.002)
+    strap(black,x,.009*(2-j),.079,.0061,.0091,.0006)
+   }
+  }))
+  for(const sign of [-1,1])strap(0x985a22,0,sign*.031,.079,.113,.002,.0005)
  }))
  return group
 }
 
-const hide=0x925632,lightHide=0xc7864b,crease=0x402318,thread=0xd9ac72,welt=0x54311e
-function glove(leather,side){
- return part(leather,({oval,strap,pipe,bend,profile})=>{
-  const s=side
-  // Rounded palm and stitched thumb saddle around the oval handle.
-  oval(hide,s*.033,-.003,.024,.086,.146,.118,-.15,-.13*s)
-  oval(0x774428,s*.009,-.01,.055,.112,.131,.099)
-  oval(welt,s*.05,-.001,.008,.06,.125,.112,-.03,.42*s)
-  oval(0xb4733c,s*.052,-.001,.005,.061,.121,.109,-.03,.42*s)
-  const stitch=(path,steps,size=.00125,color=thread)=>{
-   const curve=new T.CatmullRomCurve3(path.map(a=>v(...a)))
-   for(let i=0;i<steps;i++){
-    const a=curve.getPoint(i/steps),b=curve.getPoint((i+.56)/steps)
-    pipe(color,a.toArray(),b.toArray(),size,size,4)
+const hide=0xb46530,lightHide=0xdc8d49,thread=0xe6b978
+const fabric=0x302e30,tread=0x424043,shadow=0x171619
+function glove(leather,s){
+ return part(leather,({oval,pipe,bend})=>{
+  // Hand coordinates follow the grip. X is the heel, Y runs up the shaft
+  // and Z is the palm side of the forefinger. Mirror only around the shaft.
+  const arc=(path)=>path.map(([x,y,z])=>[x,y,z*s])
+  function seam(path,count,shade=thread){
+   const line=arc(path)
+   bend(shadow,line,.0014,12,4)
+   const curve=new T.CatmullRomCurve3(line.map(a=>v(...a)))
+   for(let i=0;i<count;i++){
+    const a=curve.getPoint(i/count),b=curve.getPoint((i+.59)/count)
+    pipe(shade,a.toArray(),b.toArray(),.00165,.00165,4)
    }
   }
-  // A continuous arc wraps each padded finger from the dorsal side,
-  // around the wood, and back to its own tip. Pinky sits slightly lower.
+  oval(fabric,.037,-.005,-s*.042,.114,.148,.073,0,-s*.14)
+  oval(hide,.044,.012,-s*.03,.114,.149,.068,0,-s*.32)
+  oval(0x593825,.069,-.001,s*.004,.094,.132,.083,-s*.13)
+  oval(fabric,.073,-.012,s*.013,.087,.127,.084,0,0,-.16)
+  oval(0x282629,.038,.002,-s*.062,.098,.136,.049,0,-s*.28)
   for(let j=0;j<4;j++){
-   const yy=.047-j*.032,tip=.009-j*.003,d=j===3?.0147:.0167
-   const p=[[s*.045,yy,.004],[s*.041,yy+.001,-.026],
-    [s*.016,yy+.001,-.046],[s*-.014,yy,-.045],
-    [s*-.036,yy,-.024],[s*-.038,yy-.003,tip]]
-   bend([0xc8884e,0xb97943,0xa96838,0x9b5a35][j],p,d,15,8)
-   oval(lightHide,s*.048,yy,-.027,.026,d*1.8,.032,.2,.53*s)
-   oval(0x744124,s*-.037,yy-.002,tip,.033,d*1.94,.029)
-   const mid=[[s*.036,yy+d*.7,-.039],[0,yy+d*.7,-.057],[s*-.032,yy+d*.7,-.035]]
-   bend(welt,mid,.00175,7,4)
-   stitch(mid,7,.0011)
-   // Thumb-side welt, reinforced fingertips and knuckle creases.
-   oval(welt,s*-.045,yy,-.02,.019,d*1.82,.032,-.11,-.4*s)
-   oval(hide,s*-.047,yy,-.02,.018,d*1.65,.031,-.11,-.4*s)
-   pipe(0x774526,[s*-.056,yy-.008,-.021],[s*-.057,yy+.006,-.018],.0012)
+   const yy=.056-j*.037,r=[.018,.0186,.018,.0167][j]
+   const tip=[.009,.017,.013,.001][j],drop=j===3?.005:0
+   const p=[ [.022,yy,-.047],[-.02,yy+.003,-.042],[-.043+drop,yy+.002,-.026],
+    [-.049+drop,yy,0],[-.039+drop,yy-.002,.03],[-.019,yy-.006,.044],[tip,yy-.008,.048]]
+   bend([0x6c462d,0x6b4731,0x60412e,0x603c27][j],arc(p),r,15,10)
+   // Rubber finger caps, flex grooves and a continuous sewn outside welt.
+   const cap=p.slice(3).map(([x,y,z])=>[x-.0015,y,z+.003])
+   bend(tread,arc(cap),r*.979,10,10)
+   const pad=new T.CatmullRomCurve3(cap.map(a=>v(...a)))
+   function padPoint(u,a){
+    const p=pad.getPoint(u),d=pad.getTangent(u)
+    return [p.x-d.z*Math.cos(a)*r*.96,p.y+Math.sin(a)*r*.96,p.z+d.x*Math.cos(a)*r*.96]
+   }
+   seam(Array.from({length:7},(_,i)=>padPoint(i/6,-.31)),8,0xa58a68)
+   for(let k=0;k<3;k++){
+    const t=.38+k*.126
+    bend(shadow,arc([padPoint(t,-.16),padPoint(t,.46),padPoint(t,1)]),.00135,6,5)
+   }
   }
-  oval(hide,s*-.014,.023,.051,.084,.088,.064,-.06,.2*s,-.36*s)
-  bend(0x7c4626,[[s*-.008,.03,.054],[s*-.036,.056,.031],
-   [s*-.049,.061,.002],[s*-.046,.051,-.019]],.022)
-  bend(0xc48248,[[s*-.012,.037,.063],[s*-.041,.061,.032],
-   [s*-.052,.067,.004],[s*-.051,.052,-.022]],.0195)
-  oval(0x9c5931,s*-.05,.051,-.022,.041,.049,.047,-.37,.19*s)
-  const thumbLine=[[s*-.018,.051,.076],[s*-.055,.073,.035],[s*-.071,.066,-.004],[s*-.066,.045,-.027]]
-  bend(welt,thumbLine,.0025,10,4);stitch(thumbLine,12)
-  const heel=[[s*-.029,-.016,.091],[s*-.014,.011,.099],[s*.019,.028,.0955],[s*.042,.016,.091],[s*.055,-.014,.081]]
-  bend(welt,heel,.0024,14,5)
-  stitch(heel.map(([x,y,z])=>[x,y,z+.002]),15,.001)
-  const back=[[s*.065,.043,.033],[s*.083,.014,.023],[s*.08,-.021,.018],[s*.063,-.047,.015]]
-  bend(welt,back,.0025,10,4);stitch(back,12)
+  // Thenar leather wraps around the top finger in a continuous arc.
+  const thumb=[[.076,.036,.009],[.052,.069,.035],[.021,.085,.052],
+   [-.011,.083,.058],[-.037,.069,.052],[-.046,.046,.034]]
+  bend(hide,arc(thumb),.024,16,10)
+  oval(hide,.057,.04,.026*s,.088,.094,.073,-s*.14,-s*.15)
+  oval(lightHide,.032,.059,.038*s,.068,.065,.058,-s*.13,-s*.41)
+  seam([[-.05,.058,.053],[-.031,.071,.074],[-.009,.083,.081],[.014,.089,.076]],9,0x8c572a)
+  oval(fabric,.059,.066,.043*s,.079,.044,.046,-s*.3,-s*.29,-.39)
+  seam([[.086,.047,.054],[.058,.052,.064],[.026,.061,.068],[.007,.068,.076]],9)
+  seam([[-.007,.069,.077],[-.029,.058,.073],[-.048,.043,.056],[-.059,.037,.041]],8)
+  for(let i=0;i<4;i++){
+   const x=.04+i*.009
+   bend(shadow,arc([[x,.055,.063],[x+.008,.066,.061],[x+.015,.08,.051]]),.0014,5,5)
+  }
+  seam([[.061,-.056,.038],[.076,-.022,.054],[.074,.019,.049],[.064,.041,.043]],12,0xa38463)
  })
 }
 function sleeve(mat){
- return part(mat,({profile,strap,pipe})=>{
-  // Worn gauntlet cuff, dark fastening strap, welt and brass snap.
-  profile([[.061,.048,.052,crease],[.069,.057,.059,hide],[.093,.06,.059,welt],
-   [.1,.064,.063,0x583726],[.126,.067,.068,crease],[.13,.068,.068,hide],
-   [.157,.079,.076,lightHide],[.164,.08,.077,welt],[.171,.075,.072,crease]],20,'z')
-  for(let i=0;i<28;i++){
-   const a=i*TAU/28,b=a+.106
-   pipe(thread,[.078*Math.cos(a),.075*Math.sin(a),.152],[.078*Math.cos(b),.075*Math.sin(b),.152],.0013,.0013,4)
+ return part(mat,({profile,pipe})=>{
+  // Rib knit and a narrow workwear cuff sit flush against the palm heel.
+  profile([[-.024,.044,.042,fabric],[.002,.057,.053,0x574137],
+   [.019,.061,.062,fabric],[.047,.068,.065,shadow],
+   [.053,.068,.065,0xdb771c],[.059,.069,.066,0xffb835],
+   [.063,.069,.066,0x955224],[.066,.069,.066,shadow],
+   [.071,.069,.066,fabric],[.077,.066,.065,0x232427]],20,'z')
+  for(let i=0;i<34;i++){
+   const a=i*TAU/34
+   pipe(0x494446,[.06*Math.cos(a),.061*Math.sin(a),.019],[.068*Math.cos(a),.065*Math.sin(a),.046],.0016,.0016,4)
   }
-  for(const t of [-.032,.023]){
-   strap(0x714026,t,.06,.114,.013,.01,.022,.05,.1,-t*11)
-  }
-  pipe(0x4d3424,[.008,.057,.114],[.008,.066,.114],.01)
-  pipe(0xc09050,[.008,.066,.114],[.008,.068,.114],.008,.007,10)
-  profile([[.03,.037,.037,welt],[.061,.048,.052,welt]],20,'z')
-  profile([[.152,.068,.067,0x302c28],[.173,.073,.071,0x453e36],
-    [.189,.079,.075,0x303238],[.224,.084,.082,0x59534c],
-    [.244,.075,.076,0x393635],[.29,.094,.081,0x424340],
-    [.337,.089,.09,0x272a2e],[.359,.085,.08,0x383b3e],
-    [.382,.095,.094,0x474c50],[.56,.103,.096,0x383b40],
+  profile([[.068,.061,.062,0x2a282a],[.082,.068,.067,0x3a3939],
+    [.11,.075,.074,0x2d3033],[.125,.079,.078,0x3c4046],
+    [.154,.073,.073,0x29292c],[.18,.086,.08,0x424340],
+    [.235,.078,.08,0x272a2e],[.263,.085,.08,0x383b3e],
+    [.282,.095,.094,0x474c50],[.56,.103,.096,0x383b40],
     [1.45,.105,.109,0x262933]],18,'z')
  })
 }
 
-// Center of steel, handle direction, strike axis, forward hand distance and
-// rear hand distance. The head carries past the impact on a downward arc.
+// Camera-space head center, shaft direction, strike axis and sliding grip
+// distances. A brief check at contact precedes the downward follow-through.
+const rest=[.68,-.15,-.90, .888,.181,-.422, .426,-.025,.907, .49,1.046]
 const keys=[
- [0, .39,.06,-.846, .759,.48,-.44, .672,-.30,.71, .335,.656],
- [.105, .465,.149,-.797, .64,.63,-.44, .716,-.19,.715, .329,.649],
- [.195, .501,.226,-.769, .55,.745,-.42, .69,.07,.79, .318,.641],
- [.261, .471,.212,-.858, .565,.714,-.45, .685,.11,.727, .348,.655],
- [.375, .126,.022,-1.059, .46,.70,-.552, .73,.19,.659, .458,.678],
- [.423, .054,-.014,-1.078, .391,.746,-.557, .79,.29,.59, .49,.692],
- [.55, -.095,-.1,-1.032, .236,.76,-.611, .911,.37,.33, .518,.707],
- [.675, -.066,-.125,-.996, .267,.722,-.642, .89,.30,.426, .507,.705],
- [.831, .204,-.064,-.928, .516,.554,-.66, .742,.097,.665, .418,.677],
- [1, .39,.06,-.846, .759,.48,-.44, .672,-.30,.71, .335,.656]
+ [0,...rest],
+ [.11,.78,-.046,-.84, .823,.306,-.48, .47,.02,.878, .472,1.017],
+ [.21,.77,.154,-.85, .717,.504,-.47, .55,.038,.812, .43,.97],
+ [.283,.58,.176,-.99, .571,.726,-.38, .542,.054,.817, .475,.951],
+ [contact,.042,.037,-1.188, .21,.94,-.27, .25,.22,.946, .587,.854],
+ [.418,.004,.004,-1.17, .18,.95,-.26, .19,.22,.94, .601,.849],
+ [.53,-.123,-.092,-1.073, .116,.85,-.494, -.056,.49,.861, .626,.853],
+ [.624,-.096,-.112,-1.023, .117,.804,-.55, -.076,.554,.811, .609,.865],
+ [.793,.338,-.131,-.998, .557,.558,-.595, .326,.541,.766, .55,1.014],
+ [1,...rest]
 ]
 function interpolate(t,out){
  let j=1
@@ -281,8 +315,8 @@ function interpolate(t,out){
  const a=keys[Math.max(0,j-2)],b=keys[j-1],c=keys[j],d=keys[Math.min(j+1,keys.length-1)]
  const h=c[0]-b[0],k=(t-b[0])/h,f=k*k*(3-2*k)
  for(let i=1;i<b.length;i++){
-  const arrive=j===1?0:(c[i]-a[i])/(c[0]-a[0])
-  const leave=j===keys.length-1?0:(d[i]-b[i])/(d[0]-b[0])
+  const arrive=j===1?0:(c[i]-a[i])/(c[0]-a[0])*(b[0]===contact?.18:1)
+  const leave=j===keys.length-1?0:(d[i]-b[i])/(d[0]-b[0])*(c[0]===contact?.18:1)
   out[i]=b[i]*(1-f)+c[i]*f+h*k*(1-k)*((1-k)*arrive-k*leave)
  }
 }
@@ -297,30 +331,29 @@ export function buildSledge(){
  group.userData.pose=(recoil,aspect,bob,sway,swap)=>{
   const t=Math.min(1,Math.max(0,1-recoil))
   interpolate(t,p)
-  const steady=Math.max(0,1-Math.abs(t-.375)*7),s=1-steady
-  const narrow=Math.max(0,1.60-aspect),k=1-.51*narrow
-  // Lower the tool out of the sight line at rest, keeping the impact pose.
-  const resting=1-Math.min(1,Math.max(0,Math.min(t/.31,(1-t)/.36)))
-  const down=resting*resting*(3-2*resting)
-  const head=hammer.position.set((p[1]+.128*down)*(s*k+steady)+s*bob,p[2]+s*sway-swap*.58-.215*down,p[3]-narrow*.47-.184*down)
-  y.fromArray(p,4).normalize()
+  const free=Math.min(1,Math.abs(t-contact)*7)
+  const narrow=Math.max(0,1.76-aspect)
+  const head=hammer.position.set(
+   p[1]*(1-.51*narrow*free)+free*bob,
+   p[2]+free*(sway-swap*.58-.095*narrow),
+   p[3]-narrow*.29
+  )
+  y.fromArray(p,4)
+  y.y+=free*(bob*.71+sway*.94)
+  y.normalize()
   x.fromArray(p,7)
   z.crossVectors(x,y).normalize();x.crossVectors(y,z)
   hammer.quaternion.setFromRotationMatrix(basis.makeBasis(x,y,z))
   for(const {s:side,hand,arm} of arms){
    hand.position.copy(head).addScaledVector(y,-p[side===1?10:11])
-   elbow.set(side*(.38+.12*aspect),-.535,-.035)
-   z.subVectors(elbow,hand.position)
-   // The rear wrist stays closer to the camera during the wind-up. This
-   // keeps the glove from spinning as the forearm approaches the shaft axis.
-   if(side<0)z.z+=.125
-   z.normalize()
+   elbow.set(side*(.36+.104*aspect),-.639,-.27)
+   x.set(.31,-.96,.19)
+   z.crossVectors(x,y).normalize()
    x.crossVectors(y,z).normalize()
-   z.crossVectors(x,y)
    hand.quaternion.setFromRotationMatrix(basis.makeBasis(x,y,z))
-   wrist.copy(hand.position).addScaledVector(z,.035)
-   delta.subVectors(elbow,wrist)
-   arm.position.copy(wrist).addScaledVector(delta.normalize(),-.028)
+   wrist.copy(hand.position).addScaledVector(x,.072).addScaledVector(z,-side*.006)
+   delta.subVectors(elbow,wrist).normalize()
+   arm.position.copy(wrist)
    arm.quaternion.setFromUnitVectors(out,delta)
   }
  }
