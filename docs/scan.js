@@ -49,7 +49,7 @@ export function scanner(scene,houses){
    gl_FragColor=vec4(c,1.);
    #include <colorspace_fragment>
  }`})
- const mats=Object.entries(houses.batches).map(([k,m])=>[m,m.material])
+ houses.structure.material.dispose();houses.structure.material=rim
  const dark=new T.MeshBasicMaterial({color:0x122a40})
  const props=[]
  street.traverse(m=>{if(m.isMesh)props.push([m,m.material,m.visible])})
@@ -87,7 +87,6 @@ export function scanner(scene,houses){
     m.visible=on?!orig.isShaderMaterial&&!orig.transparent&&!orig.alphaTest:visible
     m.material=on?dark:orig
    }
-   for(const [m,orig] of mats)m.material=on?rim:orig
    scene.background=on?new T.Color(0x071725):normalSky
    scene.fog=on?new T.FogExp2(0x0a2034,.046):normalFog
    houses.setX(on)

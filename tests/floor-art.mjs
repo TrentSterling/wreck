@@ -19,8 +19,17 @@ const counts=()=>{
 }
 assert.deepEqual(counts(),[2,6,0,0])
 view.setX(true)
-assert.deepEqual(counts(),[6,0])
+assert.deepEqual(counts(),[2,6,0,0])
+assert(!wood.visible&&view.structure.visible)
+assert.equal(view.structure.count,2)
+assert.deepEqual([nodes[1],nodes[2]].map(p=>view.byId[p.id].scanIdx),[0,1])
+for(const p of nodes.slice(1,3)){
+ const m=new T.Matrix4()
+ view.structure.getMatrixAt(view.byId[p.id].scanIdx,m)
+ assert.equal(m.elements[12],p.x)
+}
 view.setX(false)
+assert(wood.visible&&!view.structure.visible)
 assert.deepEqual(counts(),[2,6,0,0])
 const shader=mat=>{
  const s={...T.ShaderLib.phong,uniforms:{}}

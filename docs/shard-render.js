@@ -1,8 +1,8 @@
 // Fractured geometry is uploaded once. Only one row in a transform texture
 // changes when a fragment moves. Glass gets its own reflective, blended pass.
 import * as T from './three.module.js'
-import {scarFaces,roughFaces} from './scar-pieces.js'
-import {fragment,damage} from './scars.js'
+import {scarFaces,roughFaces} from './scar-pieces.js?v=55'
+import {fragment,damage} from './scars.js?v=55'
 import {floorShader,remainingFinish,finishUniforms,glazing} from './materials.js'
 import {stoneFinish} from './stone-skin.js'
 import {isPlankFloor,boardCount} from './fracture.js'
@@ -53,12 +53,14 @@ function makeArray(mats){
  map.generateMipmaps=true;map.needsUpdate=true
  return map
 }
-function patch(mat,poses,tiles,depth=false,glass=false,mats,scars){
+function patch(mat,poses,tiles,depth=false,glass=false,mats,scars,scan){
  mat.customProgramCacheKey=()=>depth?'wreckDepth2':glass?'wreckGlass6':scars?'wreckCrater6':'wreckSkin6'
  mat.onBeforeCompile=s=>{
   s.uniforms.wreckPose={value:poses}
+  s.uniforms.wreckScan=scan
   s.vertexShader=`
     uniform highp sampler2D wreckPose;
+    uniform bool wreckScan;
     attribute vec2 slotLayer;
     varying vec3 vTile;
   `+s.vertexShader.replace('#include <uv_vertex>',`
@@ -68,6 +70,7 @@ function patch(mat,poses,tiles,depth=false,glass=false,mats,scars){
     vec4 a1=texelFetch(wreckPose,ivec2(1,row),0);
     vec4 a2=texelFetch(wreckPose,ivec2(2,row),0);
     vec4 a3=texelFetch(wreckPose,ivec2(3,row),0);
+    if(!wreckScan)a0.w=0.;
     mat3 basis=mat3(a0.xyz,a1.xyz,a2.xyz);
     vTile=vec3(uv,slotLayer.y${glass?' + (a0.w > 0.0 ? 64.0 : 0.0)':' + (a0.w > 0.0 ? 128.0 : 0.0)'});
   `).replace('#include <beginnormal_vertex>',`
@@ -135,32 +138,59 @@ function page(scene,mats,tiles,glass,capacity,scarred){
  const scars=scarred?new T.DataTexture(new Float32Array(slots*52),13,slots,T.RGBAFormat,T.FloatType):null
  const material=glass?mats.glass.clone():new T.MeshPhongMaterial({shininess:8,specular:0x0b0b09})
  material.map=null;material.vertexColors=true
- patch(material,poses,tiles,false,glass,mats,scars)
+ const scan={value:false}
+ patch(material,poses,tiles,false,glass,mats,scars,scan)
  const mesh=new T.Mesh(geometry,material)
  // Vertex positions live in shard-local coordinates. The CPU needs the
  // transformed extent of each live slot for both camera and shadow culling.
  const bounds=new T.Box3(),sphere=geometry.boundingSphere=new T.Sphere()
- const radii=new Float32Array(slots)
+ const radii=new Float32Array(slots),starts=new Uint32Array(slots+1)
+ // Only index triangles that are still alive. A retired slot can be replayed
+ // without re-uploading surface data, and a scan needs no transform rewrite.
+ const indices=new T.BufferAttribute(capacity>65535?new Uint32Array(capacity*2):new Uint16Array(capacity*2),1).setUsage(T.DynamicDrawUsage)
+ geometry.setIndex(indices);geometry.setDrawRange(0,0)
  mesh.visible=false;mesh.receiveShadow=true;mesh.castShadow=!glass
  if(!glass){
   mesh.customDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking})
-  patch(mesh.customDepthMaterial,poses,tiles,true)
+  patch(mesh.customDepthMaterial,poses,tiles,true,false,null,null,scan)
  }
  scene.add(mesh)
  return {
-  mesh,poses,data,radii,oldUV,rest,scars,position,normal,uv,color,slotLayer,capacity,
-  used:0,count:0,uploaded:0,visible:0,live:0,
+  mesh,poses,data,radii,scan,starts,reindex:true,oldUV,rest,scars,position,normal,uv,color,slotLayer,capacity,
+  used:0,count:0,uploaded:0,visible:0,live:0,normalCount:0,scanCount:0,
+  select(on){
+   scan.value=on
+   geometry.setDrawRange(on?capacity:0,on?this.scanCount:this.normalCount)
+   mesh.visible=geometry.drawRange.count>0
+  },
   flush(){
-   mesh.visible=this.visible>0
-   if(!mesh.visible)return
+   if(this.reindex){
+    let n=0,core=0
+    for(let i=0;i<this.count;i++){
+     if(!data[i*16+15])continue
+     const end=starts[i+1]
+     for(let j=starts[i];j<end;j++)indices.array[n++]=j
+     if(data[i*16+3])for(let j=starts[i];j<end;j++)indices.array[capacity+core++]=j
+    }
+    indices.clearUpdateRanges()
+    if(n){
+     indices.addUpdateRange(0,n)
+     if(core)indices.addUpdateRange(capacity,core)
+     indices.needsUpdate=true
+    }
+    this.normalCount=n;this.scanCount=core
+    this.select(scan.value)
+    this.reindex=false
+   }
+   if(!this.normalCount)return
+   const lo=bounds.min,hi=bounds.max
    bounds.makeEmpty()
    for(let i=0;i<this.count;i++){
     const o=16*i
     if(!data[o+15])continue
-    const r=radii[i]
-    x.fromArray(data,o+12)
-    bounds.expandByPoint(y.copy(x).addScalar(r))
-    bounds.expandByPoint(y.copy(x).addScalar(-r))
+    const r=radii[i],x=data[o+12],y=data[o+13],z=data[o+14]
+    lo.x=Math.min(lo.x,x-r);lo.y=Math.min(lo.y,y-r);lo.z=Math.min(lo.z,z-r)
+    hi.x=Math.max(hi.x,x+r);hi.y=Math.max(hi.y,y+r);hi.z=Math.max(hi.z,z+r)
    }
    bounds.getBoundingSphere(sphere)
    poses.needsUpdate=true
@@ -170,7 +200,6 @@ function page(scene,mats,tiles,glass,capacity,scarred){
     a.needsUpdate=true
    }
    this.uploaded=this.used
-   geometry.setDrawRange(0,this.used)
   },
   dispose(){scene.remove(mesh);poses.dispose();scars?.dispose();geometry.dispose();material.dispose();mesh.customDepthMaterial?.dispose()}
  }
@@ -180,11 +209,12 @@ export function shardRenderer(scene,mats){
  const tiles=makeArray(mats)
  // Keep fast-expiring effects out of long-lived structural batches. That
  // lets the entire effect page disappear when its last particle settles.
+ let scanning=false
  const current=Array(8).fill(null),spare=[]
  function recycle(batch){
   if(batch.capacity>32768||spare.length>=2){batch.dispose();return}
   scene.remove(batch.mesh);batch.mesh.visible=false
-  batch.used=batch.uploaded=batch.live=batch.count=batch.visible=0
+  batch.normalCount=batch.scanCount=batch.used=batch.uploaded=batch.live=batch.count=batch.visible=0
   batch.data.fill(0)
   if(batch.oldUV)batch.oldUV.array.fill(0)
   if(batch.scars)batch.scars.image.data.fill(0)
@@ -202,6 +232,7 @@ export function shardRenderer(scene,mats){
    const free=spare.findIndex(b=>(b.key&5)===(key&5)&&b.capacity>=count)
    if(free<0)batch=page(scene,mats,tiles,clear,Math.max(count,clear?16384:32768),scarred)
    else{batch=spare.splice(free,1)[0];scene.add(batch.mesh)}
+   batch.scan.value=scanning;batch.reindex=true
    batch.key=key;current[key]=batch
    pages.add(batch)
   }
@@ -270,6 +301,7 @@ export function shardRenderer(scene,mats){
     batch.slotLayer.setXY(dst,slot,layer+(cut&&!steel&&!crushed?32:0))
    }
   }
+  batch.starts[slot+1]=batch.used
   batch.radii[slot]=Math.sqrt(radius2)+.005
   return {batch,slot,visible:false}
  }
@@ -277,7 +309,7 @@ export function shardRenderer(scene,mats){
   const {batch,slot}=ref
   if(!batch)return
   const visible=!hide
-  if(ref.visible!==visible){ref.visible=visible;batch.visible+=visible?1:-1}
+  if(ref.visible!==visible){batch.reindex=true;ref.visible=visible;batch.visible+=visible?1:-1}
   // X-ray can temporarily conceal every shard in a draw. Reclaim GPU
   // allocations only when the last shard on the page has actually gone.
   if(retire){
@@ -298,5 +330,14 @@ export function shardRenderer(scene,mats){
  }
  function flush(){for(const b of dirty)b.flush();dirty.clear()}
  function reset(){for(const b of spare)b.dispose();spare.length=0;for(const b of pages)b.dispose();pages.clear();current.fill(null);dirty.clear()}
- return {add,set,flush,reset}
+ function setX(on){
+  scanning=on
+  for(const batch of pages){
+   batch.select(on)
+  }
+ }
+ function warm(group){
+  for(const kind of [0,1,4])page(group,mats,tiles,kind===1,3,kind===4)
+ }
+ return {add,set,flush,reset,setX,warm}
 }

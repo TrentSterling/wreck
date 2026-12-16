@@ -4,6 +4,24 @@
 
 A desktop browser demolition sandbox. Pry a single brick out of a wall, tear open a shutter, or pull the supports out of a building and watch the roof come down. Turn on structural X-ray to see what is still holding together.
 
+## Performance · 5.5
+
+After a collapse, X-ray reuses the regular view's buffers and selects structural members and live fracture triangles separately. Dents keep their mesh across toggles. The renderer prepares damage shaders during loading, culls more street geometry per view and stages lightweight chip meshes during large bursts. Physics, structural cuts and chip movement start immediately. Some distant dents and cosmetic chips can appear over subsequent frames.
+
+The rigid-body worker avoids a redundant registry scan in the vendored Rapier 0.21.0 wrapper, with the standard path available for soft bodies and unknown versions. Physics settings and fracture limits are unchanged. Worker messages pack big batches of debris trajectories. Replay stores affine transforms, compacts incrementally and updates each object once per seek.
+
+### Reproduce a hitch
+
+Press **P** for diagnostics. Press **Shift+P** after a hitch to download the last 1,800 recorded frames as JSON. Timing history stays local. The GPU timer samples only while diagnostics are visible and the browser supports it. A GPU value is the last available sample. Worker timings can repeat between updates. Compare the frame gap with receive time, worker batch duration, rendered triangles, active bodies and the X-ray toggle flag.
+
+### Run the gauntlet
+
+Use Node 24 and run `npm test` for regression tests or `npm run gauntlet` for a seeded run. With a second checkout of [5.4](https://github.com/TrentSterling/wreck/commit/8f585dc0877246f8a53a963c81b85e300b80a839), execute `node tests/gauntlet.mjs ../v54 > old.jsonl` and `node tests/gauntlet.mjs . > new.jsonl` from this checkout in separate processes. Compare with `node tests/compare.mjs old.jsonl -- new.jsonl`. To review the [eight recorded runs](tests/results/5.5), run `node tests/compare.mjs tests/results/5.5/5.4-*.jsonl -- tests/results/5.5/5.5-*.jsonl`.
+
+The harness runs 1,078 simulation ticks, 6,578 scenery props, gallery damage, crane and brick tests, five simultaneous street impacts, 24 X-ray toggles during rotation, a tornado, cooldown, replay and a reset. It checks cut errors, body and collider registries, instance slots and signatures of member damage, failed connections and body transforms. The comparison rejects mismatched checkpoints before reporting timings.
+
+Worker and view stages execute sequentially in Node. The harness includes Rapier, transfer and clone costs, Three.js scene preparation and replay recording. It stubs texture painting and excludes GPU rendering, audio, browser scheduling and actual worker transit. Timings are milliseconds. Arrays show median, p95, p99, maximum and count over 16.67 ms. Triangle and draw counts are sampled camera estimates. CPU counters can be coarsely quantized on Linux. Use the browser trace for actual frame pacing.
+
 ## Performance · 5.4
 
 City generation runs in slices. Startup prepares structural joint positions and renders a first X-ray frame behind the loading screen. Moving through the city updates changed lots and reuses fracture buffers. Slow displays apply backpressure to worker snapshots while retaining pending structural edits.

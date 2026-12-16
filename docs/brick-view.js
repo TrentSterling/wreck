@@ -167,7 +167,7 @@ const wallData=['restOrigin','cellOffset','wallSize']
 export function brickRenderer(scene,mats,nodes){
  const showMortar={value:1},material=materialFor(mats.clay,showMortar),groups=[]
  const wall=nodes&&mats.brick,laid=wall&&materialFor(wall,showMortar,true,true),free=wall&&materialFor(wall,showMortar,true)
- let generation=0,lastParent,lastLayout
+ let generation=0,lastParent,lastLayout,scanning=false
  const clusterPose=new T.Matrix4(),childPose=new T.Matrix4()
  function grow(group){
   const prior=group.mesh,capacity=prior?prior.instanceMatrix.count*2:64
@@ -181,6 +181,7 @@ export function brickRenderer(scene,mats,nodes){
    }
   }
   const mesh=group.mesh=new T.InstancedMesh(group.geometry,group.wall?(group.standing?laid:free):material,capacity)
+  mesh.visible=!scanning||group.core
   mesh.name='Loose clay '+group.index
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*capacity),3).setUsage(T.DynamicDrawUsage)
@@ -207,8 +208,8 @@ export function brickRenderer(scene,mats,nodes){
    }
    return {clay:true,bonded,generation}
   }
-  const seed=hash(parent?parent.id*4096+p.i+71:(p.looseKey??p.id)+71),index=standing?4:(parent?5:0)+(seed&3)
-  const batch=groups[index]??={index,wall:!!parent,standing,geometry:standing?inBond():firedClay(seed&3,!!parent),
+  const seed=hash(parent?parent.id*4096+p.i+71:(p.looseKey??p.id)+71),index=(p.core?9:0)+(standing?4:(parent?5:0)+(seed&3))
+  const batch=groups[index]??={index,core:!!p.core,wall:!!parent,standing,geometry:standing?inBond():firedClay(seed&3,!!parent),
    mesh:null,refs:[],lo:Infinity,hi:-1,paint:false}
   const tint=new T.Color(p.color)
   if(!parent){
@@ -262,7 +263,7 @@ export function brickRenderer(scene,mats,nodes){
    }
   }
   const tint=xColor||ref.tint
-  showMortar.value=xColor?0:1
+  showMortar.value=scanning||xColor?0:1
   if(tint!==ref.paint)batch.mesh.setColorAt(ref.slot,tint)
   const out=batch.mesh.instanceMatrix.array,k=ref.slot*16
   matrix.toArray(out,k)
@@ -290,5 +291,22 @@ export function brickRenderer(scene,mats,nodes){
   }
   groups.length=0;material.dispose();laid?.dispose();free?.dispose()
  }
- return {add,set,flush,reset}
+ function setX(on){
+  scanning=on;showMortar.value=on?0:1
+  for(const batch of groups)if(batch?.mesh)batch.mesh.visible=!on||batch.core
+ }
+ function warm(group){
+  for(const mat of [material,laid,free]){
+   if(!mat)continue
+   const geo=mat===laid?inBond():firedClay(0,mat===free)
+   const m=new T.InstancedMesh(geo,mat.clone(),1)
+   // Program cache keys and injected GLSL are functions, which clone omits.
+   m.material.onBeforeCompile=mat.onBeforeCompile
+   m.material.customProgramCacheKey=mat.customProgramCacheKey
+   m.material.defines=mat.defines
+   m.setColorAt(0,new T.Color());m.receiveShadow=true
+   group.add(m)
+  }
+ }
+ return {add,set,flush,reset,setX,warm}
 }

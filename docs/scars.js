@@ -5,7 +5,7 @@ const noise=(x,y,z)=>{
  const v=Math.sin(x*131.27+y*318.15+z*291.78)*4817.07
  return v-Math.floor(v)
 }
-import {deformGeometry} from './dent-mesh.js'
+import {deformGeometry} from './dent-mesh.js?v=55'
 // The scar follows the original material coordinates through every bend.
 // Two scales of noise expose aggregate and splintering along radial cracks.
 export const fragment=`
@@ -26,10 +26,11 @@ export const fragment=`
  }
 `
 export const damage=`
- float crumb=irregular(vRest*73.);
- float block=irregular(vRest*24.);
- float coarse=irregular(vRest*11.);
- float dust=grit(floor(vRest*390.));
+ // Defer the three 3D noise fields until a real footprint reaches
+ // this pixel. The unmarked part of a wall needs none of them.
+ float crumb=0.,block=0.,coarse=0.,dust=0.;
+ bool noiseReady=false;
+
  float shade=1.,chip=0.,fissure=0.;
  float spall=0.,powder=0.;
  vec2 chipPlane=vRest.xy;
@@ -39,6 +40,11 @@ export const damage=`
   vec3 d=(vRest-footprint[j].xyz)/footprint[j].w;
   float t=length(d);
   if(t>1.66)continue;
+  if(!noiseReady){
+   crumb=irregular(vRest*73.);block=irregular(vRest*24.);
+   coarse=irregular(vRest*11.);dust=grit(floor(vRest*390.));
+   noiseReady=true;
+  }
   float power=length(axis);
   float fall=clamp(power*1.65,0.,1.);
   float edge=t+.29*(coarse-.5)+.24*(block-.5)+.15*(crumb-.5);
@@ -163,23 +169,25 @@ function ball(mats){
 }
 export function damageView(scene,mats){
  const active=new Map(),unit=new T.Matrix4()
+ let scanning=false
  function free(a){
   const m=active.get(a)
   if(m){scene.remove(m);m.traverse(o=>{o.geometry.dispose();o.material.dispose();if(o.isInstancedMesh)o.dispose()});active.delete(a)}
  }
- function show(a,xray){
+ function show(a,xray,defer=false){
   const round=a.p.shape==='ball',count=a.revision||0
   if(!round&&!count&&!active.has(a))return false
   let m=active.get(a)
   if(a.hidden||xray||!round&&!count||a.idx<0){if(m)m.visible=false;return false}
-  if(!m||m.version!==count){
+  if(defer&&!m)return false
+  if(!m||!defer&&m.version!==count){
    free(a)
    // Never replace an on-screen crater with the original instance. A
    // culled surface can be reconstructed from the current replay revision.
-   if(!round&&active.size>=68){
+   if(!round&&active.size>=256){
     for(const [old,obj] of active){
-     if(old.p.shape!=='ball'&&(old.hidden||old.idx<0||!obj.visible))free(old)
-     if(active.size<60)break
+     if(old.p.shape!=='ball'&&(old.hidden||old.idx<0&&!obj.visible))free(old)
+     if(active.size<220)break
     }
    }
    const p=a.p
@@ -189,7 +197,7 @@ export function damageView(scene,mats){
   }
   m.matrix.copy(a.current)
   if(!round)m.matrix.multiply(unit.makeScale(1/a.p.w,1/a.p.h,1/a.p.d))
-  m.matrixWorldNeedsUpdate=true;m.visible=true
+  m.matrixWorldNeedsUpdate=true;m.visible=!scanning
   return true
  }
  function stain(a,hits){
@@ -197,5 +205,14 @@ export function damageView(scene,mats){
   a.revision=(a.revision||0)+1
   a.history.set(a.revision,hits)
  }
- return {show,stain,cull(){for(const [a,m] of active)if(a.idx<0||a.hidden){m.visible=false;if(active.size>60)free(a)}},reset(){for(const a of active.keys())free(a)}}
+ function warm(group){
+  for(const mat of ['concrete','metal','plaster','paint','wood','siding','roof']){
+   if(!mats[mat])continue
+   group.add(surface({mat,x:0,y:0,z:0,w:.22,h:.22,d:.08,color:0xffffff},[[0,0,.04,2,.3,.6]],mats))
+  }
+ }
+ return {show,stain,warm,setX(on){
+  scanning=on
+  for(const [a,m] of active)m.visible=!on&&a.idx>=0&&!a.hidden&&!!(a.revision||a.p.shape==='ball')
+ },cull(scan=false){for(const [a,m] of active)if(a.idx<0||a.hidden){m.visible=false;if(a.hidden||(!scan&&active.size>224))free(a)}},reset(){for(const a of active.keys())free(a)}}
 }

@@ -1,5 +1,5 @@
 import {Euler,Quaternion,Vector3} from './three.core.js'
-import {isPanel} from './simulation.js'
+import {isPanel} from './simulation.js?v=55'
 
 const point=p=>new Vector3(p.x,p.y,p.z)
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))

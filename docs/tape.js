@@ -3,62 +3,84 @@
 export class Tape{
  constructor(bake,retire){this.bake=bake;this.retire=retire;this.reset()}
  reset(){
-  this.frames=[];this.pending=new Set();this.cursor=-1;this.count=0
-  this.last=-1;this.active=false
+  this.frames=[];this.pending={size:0,list:[],token:Symbol()};this.cursor=-1;this.count=0
+  this.last=-1;this.active=false;this.mergeAt=0;this.mergeEnd=0
  }
- mark(a){if(!this.active)this.pending.add(a)}
+ mark(a){
+  const q=this.pending
+  if(this.active||a.pendingToken===q.token)return
+  a.pendingToken=q.token
+  q.list[q.size++]=a
+ }
  read(a,buf,i){
   buf[i]=a.hidden|a.detached<<1|a.stressed<<2|(a.revision||0)<<3
-  a.current.toArray(buf,i+1)
+  this.pack(a.current,buf,i)
+ }
+ pack(m,buf,i){
+  const e=m.elements
+  for(let k=0;k<16;k+=4){buf[++i]=e[k];buf[++i]=e[k+1];buf[++i]=e[k+2]}
  }
  write(a,buf,i){
   const flags=buf[i]
   a.revision=flags>>3;a.hidden=!!(flags&1);a.detached=!!(flags&2);a.stressed=!!(flags&4)
   if(a.current===a.rest)a.current=a.rest.clone()
-  a.current.fromArray(buf,i+1);this.bake(a,true)
+  const e=a.current.elements
+  for(let k=0;k<16;k+=4){e[k]=buf[++i];e[k+1]=buf[++i];e[k+2]=buf[++i]}
+  this.bake(a,true)
  }
  sample(t,extras,cam,force=false){
+  if(this.active)return
+  // Never rewrite a full 15-second tape on one render frame. Merge at
+  // most one adjacent pair per call while the old interval is over budget.
+  if(this.mergeEnd)this.compactPair()
   const interval=this.count>235000?.099:this.count>150000?.066:.049
-  if(this.active||(!force&&t-this.last<interval))return
+  if(!force&&t-this.last<interval)return
   this.last=t
-  const list=Array.from(this.pending),data=new Float32Array(list.length*34)
-  this.pending.clear()
+  // Pass the dense list straight to the frame. No per-pose hash insertion
+  // or temporary copy, and the token never retains a previous frame.
+  const list=this.pending.list,data=new Float32Array(list.length*26)
+  this.pending={size:0,list:[],token:Symbol()}
   let i=0
   for(const a of list){
    if(!a.record){
-    a.record=new Float32Array(17)
-    a.record[0]=a.shard?1:0;a.rest.toArray(a.record,1);a.refs=0
+    a.record=new Float32Array(13)
+    a.record[0]=a.shard?1:0;this.pack(a.rest,a.record,0);a.refs=0
    }
-   data.set(a.record,i);this.read(a,a.record,0);data.set(a.record,i+17)
-   i+=34;a.refs++
+   data.set(a.record,i);this.read(a,a.record,0);data.set(a.record,i+13)
+   i+=26;a.refs++
   }
   this.frames.push({t,list,data,extras,cam});this.count+=list.length
   // Skip costly intermediate samples under sustained, city-scale destruction.
   while(this.frames.length>1&&this.frames[1].t<=t-15)this.expire()
-  if(this.count>340000&&this.frames.length>22)this.decimate()
+  if(!this.mergeEnd&&this.count>300000&&this.frames.length>22){
+   this.mergeAt=1;this.mergeEnd=t
+  }
  }
  expire(){
+  if(this.mergeAt>1)this.mergeAt--
   const f=this.frames.shift();this.count-=f.list.length
-  for(const a of f.list)if(--a.refs===0&&a.shard&&a.hidden&&!this.pending.has(a))this.retire(a)
+  for(const a of f.list)if(--a.refs===0&&a.shard&&a.hidden&&a.pendingToken!==this.pending.token)this.retire(a)
  }
- decimate(){
-  const next=[this.frames[0]]
-  for(let i=1;i<this.frames.length;i+=2){
-   const a=this.frames[i],b=this.frames[i+1]
-   if(!b){next.push(a);continue}
-   const slots=new Map(a.list.map((p,k)=>[p,k]))
-   for(const p of b.list)if(!slots.has(p))slots.set(p,slots.size)
-   const list=[...slots.keys()],data=new Float32Array(list.length*34)
-   data.set(a.data)
-   b.list.forEach((p,k)=>{
-    const j=slots.get(p),overlap=j<a.list.length
-    if(overlap){p.refs--;this.count--}
-    const off=overlap?17:0
-    data.set(b.data.subarray(k*34+off,k*34+34),j*34+off)
-   })
-   next.push({...b,list,data})
+ compactPair(){
+  const i=this.mergeAt,a=this.frames[i],b=this.frames[i+1]
+  if(!b||b.t>this.mergeEnd){this.mergeEnd=0;return}
+  this.mergeAt++
+  const list=a.list.slice(),token=Symbol()
+  for(let j=0;j<list.length;j++){
+   const p=list[j];p.mergeToken=token;p.mergeSlot=j
   }
-  this.frames=next
+  for(const p of b.list)if(p.mergeToken!==token){
+   p.mergeSlot=list.length;list.push(p)
+  }
+  const data=new Float32Array(list.length*26)
+  data.set(a.data)
+  for(let k=0;k<b.list.length;k++){
+   const p=b.list[k],j=p.mergeSlot,overlap=j<a.list.length
+   if(overlap){p.refs--;this.count--}
+   const off=overlap?13:0
+   for(let m=off;m<26;m++)data[j*26+m]=b.data[k*26+m]
+  }
+  this.frames.splice(i,2,{...b,list,data})
  }
  get end(){return this.frames.at(-1)?.t||0}
  get start(){return Math.max(this.frames[0]?.t||0,this.end-15)}
@@ -66,13 +88,21 @@ export class Tape{
  seek(time){
   const all=this.frames
   if(!this.active)return
-  while(this.cursor>0&&all[this.cursor].t>time){
-   const {list,data}=all[this.cursor--]
-   for(let i=0;i<list.length;i++)this.write(list[i],data,i*34)
-  }
-  while(this.cursor<all.length-1&&all[this.cursor+1].t<=time){
-   const {list,data}=all[++this.cursor]
-   for(let i=0;i<list.length;i++)this.write(list[i],data,i*34+17)
+  // Crossing many samples only needs one final bake per changed object.
+  // Work from the destination outward, so the first value always wins.
+  const from=this.cursor
+  while(this.cursor>0&&all[this.cursor].t>time)this.cursor--
+  while(this.cursor<all.length-1&&all[this.cursor+1].t<=time)this.cursor++
+  const back=this.cursor<from,step=back?1:-1
+  const visited=Symbol()
+  for(let k=back?this.cursor+1:this.cursor;k!==(back?from+1:from);k+=step){
+   const {list,data}=all[k]
+   for(let j=0;j<list.length;j++){
+    const a=list[j]
+    if(a.visitToken===visited)continue
+    a.visitToken=visited
+    this.write(a,data,j*26+(back?0:13))
+   }
   }
   return all[this.cursor]
  }

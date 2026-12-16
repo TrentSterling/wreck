@@ -41,6 +41,7 @@ const fogShader=`
      float lit=mix(.63,texture(sunDepth,vec3(shadow.xy,shadow.z-.00016)),boundary.x*boundary.y);
      float dust=0.;
      for(int j=0;j<4;j++){
+       if(density[j]<=0.)continue;
        vec3 dv=(q-cloud[j].xyz)*cloud[j].w;
        float fall=max(0.,1.-dot(dv,dv));
        dust+=density[j]*fall*fall;

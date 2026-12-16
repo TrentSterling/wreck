@@ -24,7 +24,11 @@ for(let j=0;j<64;j++){
   for(const r of b.instanceMatrix.updateRanges)updates+=r.count/16
   b.instanceMatrix.clearUpdateRanges()
  }
- assert.equal(v.visible,count)
+ assert.equal(v.visible,v.structure.visible?v.structure.count:count)
+ if(v.structure.visible){
+  assert(v.structure.count>0&&v.structure.count<=count)
+  assert(Object.values(v.batches).every(b=>!b.visible))
+ }
  full+=count
 }
 assert(updates<full/2)

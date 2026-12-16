@@ -2,7 +2,7 @@ import {Scenery} from './scenery.js'
 import {Fleet} from './fleet.js'
 import {Hazards} from './hazards.js'
 import {Twister} from './twister.js'
-import {Collapse} from './collapse.js'
+import {Collapse} from './collapse.js?v=55'
 import {Rig} from './rig.js'
 import {Powers} from './powers.js'
 
