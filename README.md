@@ -27,6 +27,6 @@ Run the simulation and geometry checks with `npm test` using Node.js 24. To exer
 
 ## Hosting
 
-GitHub Pages serves the `docs/` directory on the main branch. The project inherits the portfolio domain at `/wreck/`. Keep runtime URLs relative so the same files work locally and under the project path.
+The public game is a snapshot of `main`’s `docs/` directory. GitHub Pages serves the root of the `gh-pages` branch. For each release, run `npm test`, then publish the tested `docs/` contents to `gh-pages`, including `.nojekyll`. Editing `main` alone leaves the live build unchanged. The project inherits the portfolio domain at `/wreck/`. Keep runtime URLs relative so the same files work locally and under the project path.
 
 Third-party notices are included for [Three.js](docs/three-LICENSE.txt), [Rapier](docs/rapier-LICENSE.txt) and [Barlow](docs/barlow-license.txt).
